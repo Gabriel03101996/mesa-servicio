@@ -49,11 +49,11 @@ services:
     volumes:
       - clamdata:/var/lib/clamav  # firmas
     healthcheck:
-      test: ["CMD", "clamdcheck"]
-      interval: 30s
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 60s
       timeout: 10s
-      retries: 5
-      start_period: 180s  # la primera vez descarga las firmas
+      retries: 3
+      start_period: 600s  # la primera vez descarga las firmas
 
 volumes:
   pgdata:
