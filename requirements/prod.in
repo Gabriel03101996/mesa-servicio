@@ -1,0 +1,6 @@
+# Producción = base + servidor y observabilidad. Compilar con:
+#   pip-compile --generate-hashes requirements/prod.in
+-c base.txt
+-r base.in
+gunicorn>=23.0
+sentry-sdk>=2.0

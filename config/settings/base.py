@@ -1,0 +1,175 @@
+"""Settings shared by every environment (spec 7.1, 7.3 and 14.2).
+
+Nothing secret lives here: every value comes from the environment. Variables from the 14.2
+table are validated up front by ``validate_env`` so a bad deployment fails at startup with
+one message that lists everything that is wrong.
+"""
+
+import os
+from pathlib import Path
+
+import environ
+
+from .env import validate_env
+
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+
+env = environ.Env()
+
+# Optional local .env file. read_env never overwrites variables already present in the
+# process environment, so injected secrets (14.2) always win. DJANGO_ENV_FILE lets tests and
+# tooling point at another file, or at none.
+_env_file = Path(os.environ.get("DJANGO_ENV_FILE", BASE_DIR / ".env"))
+if _env_file.is_file():
+    environ.Env.read_env(_env_file)
+
+validate_env(os.environ)
+
+# --- Core ----------------------------------------------------------------------------------
+SECRET_KEY = env("SECRET_KEY")
+DEBUG = False
+ALLOWED_HOSTS: list[str] = env.list("ALLOWED_HOSTS")
+CSRF_TRUSTED_ORIGINS: list[str] = env.list("CSRF_TRUSTED_ORIGINS")
+SITE_URL: str = env("SITE_URL").rstrip("/")  # absolute links in emails
+
+# --- Applications --------------------------------------------------------------------------
+# AUTH_USER_MODEL ("accounts.User", spec 8.1) is added together with the model, before the
+# first migration; defining it earlier would break `manage.py check`.
+DJANGO_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+]
+
+# Order follows the dependency direction of spec 7.3, rule 4.
+LOCAL_APPS = [
+    "apps.core",
+    "apps.catalog",
+    "apps.accounts",
+    "apps.staff",
+    "apps.contracts",
+    "apps.tickets",
+    "apps.tasks",
+    "apps.agenda",
+    "apps.mailintake",
+    "apps.reports",
+    "apps.dashboard",
+]
+
+INSTALLED_APPS = DJANGO_APPS + LOCAL_APPS
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "config.urls"
+WSGI_APPLICATION = "config.wsgi.application"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [BASE_DIR / "templates"],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+# --- Database ------------------------------------------------------------------------------
+# PostgreSQL only (spec 7.1); the scheme is enforced by validate_env.
+DATABASES = {"default": env.db("DATABASE_URL")}
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# --- Cache and sessions: Redis (spec 7.1) --------------------------------------------------
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": env("REDIS_URL"),
+        "KEY_PREFIX": "servicedesk",
+    },
+}
+SESSION_ENGINE = "django.contrib.sessions.backends.cache"
+SESSION_CACHE_ALIAS = "default"
+
+# --- Authentication ------------------------------------------------------------------------
+# Django's standard validators; the concrete password policy belongs to the USR module.
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+# --- Internationalization: stored in UTC, shown in Bogotá (spec 7.3, rule 6) ---------------
+LANGUAGE_CODE = "es-co"
+TIME_ZONE = "America/Bogota"
+USE_I18N = True
+USE_TZ = True
+LOCALE_PATHS = [BASE_DIR / "locale"]
+
+# --- Files: attachments, .eml and generated reports (spec 7.1, 14.2) -----------------------
+# Attachments are never served from a public URL (Django checks permissions first and Nginx
+# delivers with X-Accel-Redirect), so MEDIA_URL is intentionally left unset.
+STORAGE_BACKEND: str = env("STORAGE_BACKEND")
+MEDIA_ROOT = env("MEDIA_ROOT", default=str(BASE_DIR / "var" / "media"))
+
+_default_storage: dict[str, object]
+if STORAGE_BACKEND == "s3":
+    # django-storages reads the AWS_* names straight from the settings module.
+    AWS_ACCESS_KEY_ID = env("AWS_ACCESS_KEY_ID")
+    AWS_SECRET_ACCESS_KEY = env("AWS_SECRET_ACCESS_KEY")
+    AWS_STORAGE_BUCKET_NAME = env("AWS_STORAGE_BUCKET_NAME")
+    AWS_S3_ENDPOINT_URL = env("AWS_S3_ENDPOINT_URL", default=None)  # S3-compatible stores
+    AWS_S3_REGION_NAME = env("AWS_S3_REGION_NAME", default=None)
+    AWS_DEFAULT_ACL = None
+    AWS_S3_FILE_OVERWRITE = False
+    AWS_QUERYSTRING_AUTH = True
+    _default_storage = {"BACKEND": "storages.backends.s3.S3Storage"}
+else:
+    _default_storage = {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+        "OPTIONS": {"location": MEDIA_ROOT},
+    }
+
+STORAGES = {
+    "default": _default_storage,
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+}
+
+STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+STATICFILES_DIRS = [BASE_DIR / "static"]
+
+# --- Email: SMTP out (IMAP credentials are stored encrypted in Mailbox, not here) ----------
+_email = env.email_url("EMAIL_URL")
+EMAIL_BACKEND: str = _email["EMAIL_BACKEND"]
+# django-environ returns None (not a missing key) for parts the scheme does not carry,
+# e.g. consolemail://, so fall back with `or` to Django's own defaults.
+EMAIL_HOST: str = _email.get("EMAIL_HOST") or "localhost"
+EMAIL_PORT: int = _email.get("EMAIL_PORT") or 25
+EMAIL_HOST_USER: str = _email.get("EMAIL_HOST_USER") or ""
+EMAIL_HOST_PASSWORD: str = _email.get("EMAIL_HOST_PASSWORD") or ""
+EMAIL_USE_TLS: bool = bool(_email.get("EMAIL_USE_TLS"))
+EMAIL_USE_SSL: bool = bool(_email.get("EMAIL_USE_SSL"))
+DEFAULT_FROM_EMAIL: str = env("DEFAULT_FROM_EMAIL")
+SERVER_EMAIL = DEFAULT_FROM_EMAIL
+
+# --- Security-related integrations ---------------------------------------------------------
+FIELD_ENCRYPTION_KEY: str = env("FIELD_ENCRYPTION_KEY")  # Fernet key (spec 8.1)
+CLAMD_HOST: str = env("CLAMD_HOST")
+CLAMD_PORT: int = env.int("CLAMD_PORT")
+SENTRY_DSN: str = env("SENTRY_DSN", default="")
