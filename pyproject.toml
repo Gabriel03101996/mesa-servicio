@@ -68,3 +68,6 @@ ignore_missing_imports = true
 [tool.django-stubs]
 # El plugin importa los settings: DATABASE_URL debe estar en el entorno o en .env.
 django_settings_module = "config.settings.test"
+
+[tool.bandit]
+exclude_dirs = ["tests", "migrations"]

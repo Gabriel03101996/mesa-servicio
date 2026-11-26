@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # El plugin de django-stubs importa los settings; valores de ejemplo, no son secretos.
+      DJANGO_SETTINGS_MODULE: config.settings.test
+      SECRET_KEY: ci-only-not-a-secret-key-0123456789-0123456789-0123456789
+      DATABASE_URL: postgres://servicedesk:ci@localhost:5432/servicedesk
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements/dev.txt
+
+      - name: Install dependencies (hashes required)
+        run: pip install --require-hashes -r requirements/dev.txt
+
+      - name: ruff check
+        run: ruff check .
+
+      - name: ruff format --check
+        run: ruff format --check .
+
+      - name: mypy
+        run: mypy apps config
+
+      - name: bandit (high severity)
+        run: bandit -q -r apps config -lll
+
+      - name: pip-audit
+        run: |
+          for f in base prod dev; do
+            pip-audit --require-hashes --disable-pip -r "requirements/$f.txt"
+          done
