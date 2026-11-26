@@ -1,4 +1,4 @@
-# Entorno de DESARROLLO (docs/especificacion.md §14). Worker y beat de Celery llegan en T04.
+# Entorno de DESARROLLO (docs/especificacion.md §14).
 # Requiere un archivo .env (cp .env.example .env); ver README.md.
 
 services:
@@ -16,6 +16,37 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Un worker escucha las tres colas (en producción hay uno por cola, spec 14.1).
+  worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: dev
+    command: celery -A config worker -Q mail,default,reports -l info --concurrency 2
+    env_file: .env
+    volumes:
+      - .:/app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Exactamente una instancia: dos duplicarían las tareas programadas (spec 14.1).
+  # Scheduler por defecto con la programación en código; django-celery-beat llega tras T09.
+  beat:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: dev
+    command: celery -A config beat -l info
+    env_file: .env
+    volumes:
+      - .:/app
+    depends_on:
       redis:
         condition: service_healthy
 

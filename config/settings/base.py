@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 import environ
+from kombu import Queue
 
 from .env import validate_env
 
@@ -173,3 +174,30 @@ FIELD_ENCRYPTION_KEY: str = env("FIELD_ENCRYPTION_KEY")  # Fernet key (spec 8.1)
 CLAMD_HOST: str = env("CLAMD_HOST")
 CLAMD_PORT: int = env.int("CLAMD_PORT")
 SENTRY_DSN: str = env("SENTRY_DSN", default="")
+
+# --- Celery (spec 7.1, 10.1, 14.1) ---------------------------------------------------------
+# Redis is the broker; no result backend yet. Beat uses the default scheduler with the schedule
+# in code (django-celery-beat arrives with the migrations in T09).
+CELERY_BROKER_URL: str = env("REDIS_URL")
+CELERY_TIMEZONE = "UTC"  # rule 6: stored in UTC, shown in America/Bogota
+CELERY_TASK_DEFAULT_QUEUE = "default"
+# Each queue needs its own routing key: Celery fills a missing one with the default queue's, and
+# on the Redis transport every queue would then receive every message.
+CELERY_TASK_QUEUES = (
+    Queue("mail", routing_key="mail"),
+    Queue("default", routing_key="default"),
+    Queue("reports", routing_key="reports"),
+)
+CELERY_TASK_DEFAULT_ROUTING_KEY = "default"
+CELERY_TASK_ROUTES = {
+    "apps.mailintake.tasks.*": {"queue": "mail"},
+    "apps.reports.tasks.*": {"queue": "reports"},
+}
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+CELERY_TASK_TIME_LIMIT = 10 * 60
+CELERY_TASK_SOFT_TIME_LIMIT = 9 * 60 + 30  # lets a task catch SoftTimeLimitExceeded and clean up
+# Tasks on the reports queue pass time_limit=REPORTS_TASK_TIME_LIMIT in @shared_task (spec 10.1).
+REPORTS_TASK_TIME_LIMIT = 30 * 60
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_BEAT_SCHEDULE: dict[str, dict[str, object]] = {}

@@ -28,3 +28,6 @@ var/
 .idea/
 .vscode/
 .claude/settings.local.json
+
+# Celery beat (scheduler por defecto)
+celerybeat-schedule*
