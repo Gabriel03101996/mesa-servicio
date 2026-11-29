@@ -34,8 +34,8 @@ CSRF_TRUSTED_ORIGINS: list[str] = env.list("CSRF_TRUSTED_ORIGINS")
 SITE_URL: str = env("SITE_URL").rstrip("/")  # absolute links in emails
 
 # --- Applications --------------------------------------------------------------------------
-# AUTH_USER_MODEL ("accounts.User", spec 8.1) is added together with the model, before the
-# first migration; defining it earlier would break `manage.py check`.
+AUTH_USER_MODEL = "accounts.User"  # spec 8.1: custom user from the first migration
+
 DJANGO_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
