@@ -1,10 +1,8 @@
 # Desarrollo = base + pruebas, lint y tipos. Compilar con:
 #   pip-compile --generate-hashes requirements/dev.in
-# Se restringe con prod.txt para que dev y prod usen las mismas versiones; sentry-sdk
-# se instala en dev para que mypy pueda revisar config/settings/prod.py.
+# Se restringe con prod.txt para que dev y prod usen las mismas versiones.
 -c prod.txt
 -r base.in
-sentry-sdk>=2.0
 pytest>=8.0
 pytest-django>=4.9
 pytest-cov>=5.0

@@ -6,6 +6,8 @@ at import time so an insecure deployment refuses to start.
 
 from django.core.exceptions import ImproperlyConfigured
 
+from apps.core.observability import init_sentry
+
 from .base import *
 from .env import format_production_errors, production_errors
 
@@ -43,23 +45,5 @@ STORAGES = {
 }
 
 # --- Error tracking ------------------------------------------------------------------------
-if SENTRY_DSN:
-    import sentry_sdk
-
-    # sentry-sdk 3.x replaced send_default_pii with data_collection, and fields left out are
-    # collected by default. Everything that can carry personal data, credentials, email bodies
-    # or attachment content is switched off explicitly (Ley 1581 de 2012, RNF-07; CLAUDE.md).
-    sentry_sdk.init(
-        dsn=SENTRY_DSN,
-        environment="production",
-        data_collection={
-            "user_info": False,
-            "cookies": {"mode": "off"},
-            "http_headers": {"request": {"mode": "off"}},
-            "http_bodies": [],
-            "url_query_params": {"mode": "off"},
-            "database_query_data": False,
-            "queues": False,
-            "stack_frame_variables": False,
-        },
-    )
+# Active only when SENTRY_DSN has a value (spec 14.2); see apps/core/observability.py.
+init_sentry(SENTRY_DSN, "production")
