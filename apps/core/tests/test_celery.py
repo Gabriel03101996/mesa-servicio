@@ -55,6 +55,19 @@ def test_ping_is_registered_and_returns_pong() -> None:
     assert ping.apply().get() == "pong"
 
 
-def test_beat_schedule_is_in_code_and_empty_for_now() -> None:
-    """Spec 10.2 tasks arrive later; django-celery-beat waits for T09."""
-    assert app.conf.beat_schedule == {}
+def test_beat_uses_the_database_scheduler() -> None:
+    """Spec 7.1: django-celery-beat is installed and beat reads its schedule from the database."""
+    assert "django_celery_beat" in settings.INSTALLED_APPS
+    assert app.conf.beat_scheduler == "django_celery_beat.schedulers:DatabaseScheduler"
+
+
+def test_celery_timezone_is_bogota_and_consistent_with_use_tz() -> None:
+    """Spec 7.3, rule 6: UTC internally, crontab schedules interpreted in America/Bogota."""
+    assert settings.USE_TZ is True
+    assert app.conf.timezone == "America/Bogota"
+    assert app.conf.enable_utc is True
+
+
+def test_no_periodic_tasks_are_defined_in_code() -> None:
+    """Spec 10.2 tasks are created by the bootstrap command (CFG-02), not in settings."""
+    assert not app.conf.beat_schedule

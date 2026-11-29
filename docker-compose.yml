@@ -36,17 +36,19 @@ services:
         condition: service_healthy
 
   # Exactamente una instancia: dos duplicarían las tareas programadas (spec 14.1).
-  # Scheduler por defecto con la programación en código; django-celery-beat llega tras T09.
+  # Scheduler de base de datos (django-celery-beat): lee la programación de PostgreSQL.
   beat:
     build:
       context: .
       dockerfile: docker/Dockerfile
       target: dev
-    command: celery -A config beat -l info
+    command: celery -A config beat -l info --scheduler django_celery_beat.schedulers:DatabaseScheduler
     env_file: .env
     volumes:
       - .:/app
     depends_on:
+      db:
+        condition: service_healthy
       redis:
         condition: service_healthy
 

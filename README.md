@@ -40,7 +40,7 @@ una terminal de WSL (el código dentro del sistema de archivos de WSL, no en `/m
 | --- | --- | --- |
 | `web` | build local (`docker/Dockerfile`, target `dev`) | `runserver`; espera a que `db` y `redis` estén sanos |
 | `worker` | build local (target `dev`) | Celery; escucha las colas `mail`, `default` y `reports` |
-| `beat` | build local (target `dev`) | Celery beat, una sola instancia; programación en código por ahora |
+| `beat` | build local (target `dev`) | Celery beat, una sola instancia; scheduler de base de datos (django-celery-beat) |
 | `db` | postgres:16 | volumen `pgdata`, healthcheck con `pg_isready` |
 | `redis` | redis:7 | volumen `redisdata` (AOF), healthcheck con `redis-cli ping` |
 | `clamav` | clamav/clamav:1.4 | volumen `clamdata` para las firmas; la primera vez tarda unos minutos en descargarlas |

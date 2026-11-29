@@ -5,4 +5,5 @@ django-environ>=0.12
 psycopg[binary]>=3.2
 redis>=5.0
 celery>=5.4,<6
+django-celery-beat>=2.8,<3
 django-storages[s3]>=1.14
