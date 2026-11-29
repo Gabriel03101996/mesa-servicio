@@ -192,6 +192,7 @@ def test_spec14_2_valid_environment_has_no_problems() -> None:
         ({"DATABASE_URL": "sqlite:///db.sqlite3"}, "DATABASE_URL"),
         ({"REDIS_URL": "memcached://localhost"}, "REDIS_URL"),
         ({"SITE_URL": "mesa.empresa.com.co"}, "SITE_URL"),
+        ({"LOG_FORMAT": "xml"}, "LOG_FORMAT"),
     ],
 )
 def test_spec14_2_invalid_values_are_rejected(overrides: dict[str, str], expected: str) -> None:

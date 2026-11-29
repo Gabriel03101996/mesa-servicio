@@ -8,6 +8,7 @@ NOTE: htmx discards 4xx/5xx responses by default. The browser configuration must
 """
 
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -18,10 +19,62 @@ from django.utils.html import format_html
 from django.utils.http import url_has_allowed_host_and_scheme
 
 from apps.core.exceptions import DomainError
+from apps.core.logging import (
+    REQUEST_ID_HEADER,
+    LogContext,
+    clean_request_id,
+    get_context,
+    new_request_id,
+    reset_context,
+    set_context,
+)
 
 logger = logging.getLogger(__name__)
+request_logger = logging.getLogger("apps.request")
 
 HOOK_NAME = "handle_domain_error"
+
+
+class RequestIdMiddleware:
+    """Assign a request id, expose it in the response and log one INFO line per request."""
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        request_id = clean_request_id(request.headers.get(REQUEST_ID_HEADER)) or new_request_id()
+        ctx = LogContext(request_id=request_id, path=request.path)
+        token = set_context(ctx)
+        started = time.perf_counter()
+        status: int | None = 500  # if the view raises, the exception becomes a 500
+        try:
+            response = self.get_response(request)
+            status = response.status_code
+            response[REQUEST_ID_HEADER] = request_id
+            return response
+        finally:
+            ctx.user_id = self._user_id(request)
+            request_logger.info(
+                "request",
+                extra={
+                    "status": status,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+                },
+            )
+            reset_context(token)
+
+    def process_view(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
+        # Authentication has run by now, so view-level logs carry the user too.
+        ctx = get_context()
+        if ctx is not None:
+            ctx.user_id = self._user_id(request)
+
+    @staticmethod
+    def _user_id(request: HttpRequest) -> int | str | None:
+        user = getattr(request, "user", None)
+        if user is not None and user.is_authenticated:
+            return user.pk  # type: ignore[no-any-return]
+        return None
 
 
 class DomainErrorMiddleware:

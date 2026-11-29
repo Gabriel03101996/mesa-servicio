@@ -43,6 +43,8 @@ S3_REQUIRED_ENV_VARS: tuple[str, ...] = (
     "AWS_STORAGE_BUCKET_NAME",
 )
 
+LOG_FORMATS: tuple[str, ...] = ("json", "text")  # optional variable, spec 12.4
+
 POSTGRES_SCHEMES: tuple[str, ...] = ("postgres", "postgresql", "psql", "pgsql")
 REDIS_SCHEMES: tuple[str, ...] = ("redis", "rediss")
 MIN_SECRET_KEY_LENGTH = 50  # spec 14.2: "aleatoria, 50+ caracteres"
@@ -73,6 +75,10 @@ def collect_env_problems(environ: Mapping[str, str]) -> tuple[list[str], list[st
         invalid.append("STORAGE_BACKEND debe ser 'filesystem' o 's3'.")
     if storage == "s3":
         missing += [name for name in S3_REQUIRED_ENV_VARS if not _value(environ, name)]
+
+    log_format = _value(environ, "LOG_FORMAT")
+    if log_format and log_format not in LOG_FORMATS:
+        invalid.append("LOG_FORMAT debe ser 'json' o 'text'.")
 
     key = _value(environ, "FIELD_ENCRYPTION_KEY")
     if key and not _is_fernet_key(key):

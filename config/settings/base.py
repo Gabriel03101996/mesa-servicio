@@ -64,6 +64,7 @@ LOCAL_APPS = [
 INSTALLED_APPS = DJANGO_APPS + LOCAL_APPS
 
 MIDDLEWARE = [
+    "apps.core.middleware.RequestIdMiddleware",  # first: the request id covers everything below
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -176,6 +177,34 @@ FIELD_ENCRYPTION_KEY: str = env("FIELD_ENCRYPTION_KEY")  # Fernet key (spec 8.1)
 CLAMD_HOST: str = env("CLAMD_HOST")
 CLAMD_PORT: int = env.int("CLAMD_PORT")
 SENTRY_DSN: str = env("SENTRY_DSN", default="")
+
+# --- Logging (spec 12.4, RNF-12) ----------------------------------------------------------
+# JSON to stdout by default; LOG_FORMAT=text gives a readable format (dev.py defaults to it).
+LOG_FORMAT: str = env("LOG_FORMAT", default="json")
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {
+        "context": {"()": "apps.core.logging.RequestContextFilter"},
+        "masking": {"()": "apps.core.logging.MaskingFilter"},
+    },
+    "formatters": {
+        "json": {"()": "apps.core.logging.ContextJsonFormatter"},
+        "text": {
+            "format": "%(asctime)s %(levelname)s %(name)s [%(request_id)s] %(message)s",
+        },
+    },
+    "handlers": {
+        "stdout": {
+            "class": "logging.StreamHandler",
+            "stream": "ext://sys.stdout",
+            "formatter": LOG_FORMAT,
+            # Order matters: context first, then masking of the final message.
+            "filters": ["context", "masking"],
+        },
+    },
+    "root": {"handlers": ["stdout"], "level": "INFO"},
+}
 
 # --- Celery (spec 7.1, 10.1, 14.1) ---------------------------------------------------------
 # Redis is the broker; no result backend yet. Beat uses django-celery-beat's DatabaseScheduler:
