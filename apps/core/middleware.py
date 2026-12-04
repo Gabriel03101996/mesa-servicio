@@ -3,8 +3,8 @@
 A middleware (not a mixin) so that function views, admin and third-party views are
 covered too and no view has to catch ``DomainError``.
 
-NOTE: htmx discards 4xx/5xx responses by default. The browser configuration must accept
-422 and 503 (``htmx:beforeSwap`` -> ``shouldSwap = true``); that arrives with FND-06.
+htmx discards 4xx/5xx responses by default; the ``htmx-config`` meta tag in
+``templates/base.html`` (FND-06) makes it swap 422 and 503 into their target.
 """
 
 import logging

@@ -1,0 +1,94 @@
+/* Application layout (FND-06). Values come from tokens.css. */
+body {
+  font-family: var(--sd-font-family);
+  font-size: var(--sd-font-size-body);
+  font-weight: var(--sd-font-weight-regular);
+  color: var(--sd-color-text);
+  background: var(--sd-color-background);
+}
+
+.sd-page-title { font-size: var(--sd-font-size-page-title); font-weight: var(--sd-font-weight-bold); }
+.sd-block-title { font-size: var(--sd-font-size-block-title); font-weight: var(--sd-font-weight-bold); }
+
+.btn-primary {
+  --bs-btn-bg: var(--sd-color-primary);
+  --bs-btn-border-color: var(--sd-color-primary);
+  --bs-btn-color: var(--sd-color-primary-contrast);
+  --bs-btn-disabled-bg: var(--sd-color-primary);
+  --bs-btn-disabled-border-color: var(--sd-color-primary);
+}
+
+[x-cloak] { display: none !important; }
+
+/* --- Sidebar: fixed on large screens, off-canvas below lg ------------------------------- */
+.sd-sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 1045;
+  width: var(--sd-sidebar-width);
+  overflow-y: auto;
+  background: var(--sd-color-sidebar);
+  color: var(--sd-color-sidebar-text);
+  transform: translateX(-100%);
+  visibility: hidden;  /* keeps the closed menu out of the tab order */
+  transition: transform 0.2s ease, visibility 0.2s;
+}
+.sd-sidebar.is-open { transform: none; visibility: visible; }
+
+.sd-sidebar-brand {
+  display: flex;
+  align-items: center;
+  height: var(--sd-topbar-height);
+  padding: 0 1.25rem;
+  font-size: var(--sd-font-size-block-title);
+  font-weight: var(--sd-font-weight-bold);
+  color: var(--sd-color-sidebar-active);
+}
+
+.sd-nav-link {
+  display: block;
+  padding: 0.625rem 1.25rem;
+  color: var(--sd-color-sidebar-text);
+  text-decoration: none;
+  border-left: 3px solid transparent;
+}
+.sd-nav-link:hover, .sd-nav-link:focus-visible { color: var(--sd-color-sidebar-active); }
+.sd-nav-link[aria-current="page"] {
+  color: var(--sd-color-sidebar-active);
+  background: var(--sd-color-sidebar-active-bg);
+  border-left-color: var(--sd-color-sidebar-active);
+  font-weight: var(--sd-font-weight-bold);
+}
+.sd-nav-link.disabled { opacity: 0.55; pointer-events: none; }
+
+.sd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1040;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+/* --- Top bar and content --------------------------------------------------------------- */
+.sd-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 1030;
+  min-height: var(--sd-topbar-height);
+  background: var(--sd-color-surface);
+  border-bottom: 1px solid var(--sd-color-border);
+}
+.sd-search { max-width: 32rem; }
+
+@media (min-width: 992px) {
+  .sd-sidebar { transform: none; visibility: visible; }
+  .sd-backdrop { display: none !important; }
+  .sd-main { margin-left: var(--sd-sidebar-width); }
+}
+
+/* htmx indicator styles (htmx.config.includeIndicatorStyles is off so htmx injects no
+   inline <style>, which a strict CSP would block). */
+.htmx-indicator { opacity: 0; }
+.htmx-request .htmx-indicator, .htmx-request.htmx-indicator {
+  opacity: 1;
+  transition: opacity 200ms ease-in;
+}

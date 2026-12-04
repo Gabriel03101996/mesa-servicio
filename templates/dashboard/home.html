@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "Inicio" %} · {% trans "Mesa de servicio" %}{% endblock %}
+
+{% block content %}
+  <h1 class="sd-page-title mb-3">{% trans "Inicio" %}</h1>
+  {# Provisional: the dashboard (DSH) replaces this content. #}
+  <p>{% blocktrans with name=user.full_name|default:user.email %}Hola, {{ name }}. Te damos la bienvenida a la mesa de servicio.{% endblocktrans %}</p>
+  <p class="text-body-secondary">{% trans "Pronto verá aquí los indicadores y los tickets por vencer." %}</p>
+{% endblock %}

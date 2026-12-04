@@ -1,0 +1,41 @@
+{% load i18n %}
+<header class="sd-topbar d-flex align-items-center gap-3 px-3 py-2">
+  <button type="button" class="btn btn-outline-secondary d-lg-none" @click="toggle"
+          aria-controls="barra-lateral" :aria-expanded="expanded" aria-expanded="false">
+    <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M1.5 3.5h13v1.5h-13zm0 3.75h13v1.5h-13zm0 3.75h13v1.5h-13z"/></svg>
+    <span class="visually-hidden">{% trans "Abrir o cerrar el menú" %}</span>
+  </button>
+
+  {# Global search (spec 6.2); no results screen yet. #}
+  <form class="sd-search flex-grow-1" role="search" action="#" method="get">
+    <label for="busqueda-global" class="visually-hidden">{% trans "Búsqueda global" %}</label>
+    <input id="busqueda-global" class="form-control" type="search" name="q"
+           placeholder="{% trans 'Buscar por número de ticket, asunto, solicitante o contrato' %}">
+  </form>
+
+  <div class="d-flex align-items-center gap-2 ms-auto">
+    <a href="#" class="btn btn-primary disabled" aria-disabled="true" tabindex="-1">{% trans "Nuevo ticket" %}</a>
+
+    <button type="button" class="btn btn-link text-body p-2" disabled>
+      <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 16a2 2 0 0 0 2-2H6a2 2 0 0 0 2 2M8 1.92l-.8.16A4 4 0 0 0 4 6c0 .63-.13 2.2-.46 3.74-.16.77-.38 1.57-.67 2.26h10.26c-.29-.69-.5-1.49-.67-2.26C12.13 8.2 12 6.63 12 6a4 4 0 0 0-3.2-3.92zM14.22 12c.22.45.48.8.78 1H1c.3-.2.56-.55.78-1C2.68 10.2 3 6.88 3 6c0-2.42 1.72-4.44 4-4.9V1a1 1 0 0 1 2 0v.1A5 5 0 0 1 13 6c0 .88.32 4.2 1.22 6"/></svg>
+      <span class="visually-hidden">{% trans "Notificaciones" %}</span>
+    </button>
+
+    <div class="dropdown">
+      <button type="button" class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+        {{ user.full_name|default:user.email }}
+      </button>
+      <ul class="dropdown-menu dropdown-menu-end">
+        <li><span class="dropdown-item-text small text-body-secondary">{{ user.email }}</span></li>
+        <li><hr class="dropdown-divider"></li>
+        <li>
+          {# Django 5 logs out only by POST. #}
+          <form method="post" action="{% url 'admin:logout' %}">
+            {% csrf_token %}
+            <button type="submit" class="dropdown-item">{% trans "Cerrar sesión" %}</button>
+          </form>
+        </li>
+      </ul>
+    </div>
+  </div>
+</header>

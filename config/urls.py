@@ -2,7 +2,7 @@
 
 from django.conf import settings
 from django.contrib import admin
-from django.urls import URLPattern, URLResolver, path
+from django.urls import URLPattern, URLResolver, include, path
 
 from apps.core.error_views import preview_error
 
@@ -13,6 +13,7 @@ handler500 = "apps.core.error_views.server_error"
 
 urlpatterns: list[URLPattern | URLResolver] = [
     path("admin/", admin.site.urls),
+    path("", include("apps.dashboard.urls")),
 ]
 
 if settings.DEBUG:

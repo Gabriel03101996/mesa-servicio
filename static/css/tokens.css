@@ -1,0 +1,28 @@
+/*
+ * Design tokens (spec 6.5): the palette and typography live only here, so an entity or the
+ * company can adjust its identity without touching templates. Priority, SLA and traffic-light
+ * colors arrive with their own stories.
+ */
+:root {
+  --sd-color-primary: #0d4f8b;
+  --sd-color-primary-contrast: #ffffff;
+  --sd-color-surface: #ffffff;
+  --sd-color-background: #f5f6f8;
+  --sd-color-border: #dee2e6;
+  --sd-color-text: #212529;
+  --sd-color-text-muted: #6c757d;
+  --sd-color-sidebar: #13243a;
+  --sd-color-sidebar-text: #d5dce6;
+  --sd-color-sidebar-active: #ffffff;
+  --sd-color-sidebar-active-bg: rgba(255, 255, 255, 0.12);
+
+  --sd-font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --sd-font-weight-regular: 400;
+  --sd-font-weight-bold: 600;  /* spec 6.1: at most two font weights */
+  --sd-font-size-page-title: 24px;  /* spec 6.1: three-level hierarchy */
+  --sd-font-size-block-title: 18px;
+  --sd-font-size-body: 15px;
+
+  --sd-sidebar-width: 240px;
+  --sd-topbar-height: 60px;
+}

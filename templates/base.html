@@ -1,0 +1,46 @@
+{% load i18n static %}<!doctype html>
+<html lang="es-CO">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {# htmx 2 discards 4xx/5xx responses by default; DomainError (422) and ExternalServiceError (503) carry a message for the user, so they are swapped into their target (spec 12.1). #}
+  <meta name="htmx-config" content='{"includeIndicatorStyles":false,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true,"error":false},{"code":"503","swap":true,"error":false},{"code":"[45]..","swap":false,"error":true},{"code":"...","swap":false}]}'>
+  <title>{% block title %}{% trans "Mesa de servicio" %}{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap/bootstrap.min.css' %}">
+  <link rel="stylesheet" href="{% static 'css/tokens.css' %}">
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+  {% block extra_head %}{% endblock %}
+</head>
+<body hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+  <a class="visually-hidden-focusable position-absolute top-0 start-0 m-2 btn btn-light" href="#contenido">{% trans "Saltar al contenido" %}</a>
+  <div x-data="sidebar" @keydown.escape.window="close">
+    {% include "components/sidebar.html" %}
+    <div class="sd-backdrop d-lg-none" x-show="open" x-cloak @click="close"></div>
+
+    <div class="sd-main">
+      {% include "components/topbar.html" %}
+
+      <main id="contenido" class="container-fluid p-4" tabindex="-1">
+        {% if messages %}
+          <div class="sd-messages" aria-live="polite">
+            {% for message in messages %}
+              <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
+                {{ message }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="{% trans 'Cerrar' %}"></button>
+              </div>
+            {% endfor %}
+          </div>
+        {% endif %}
+
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+
+  <script src="{% static 'vendor/bootstrap/bootstrap.bundle.min.js' %}" defer></script>
+  <script src="{% static 'vendor/htmx/htmx.min.js' %}" defer></script>
+  <script src="{% static 'js/app.js' %}" defer></script>
+  <script src="{% static 'vendor/alpinejs/alpine-csp.min.js' %}" defer></script>
+  {% block extra_js %}{% endblock %}
+</body>
+</html>

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 import environ
+from django.contrib.messages import constants as message_constants
 from kombu import Queue
 
 from .env import validate_env
@@ -118,6 +119,12 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
+# Temporary: USR-04 replaces this with the application's own login page.
+LOGIN_URL = "admin:login"
+
+# --- Messages ------------------------------------------------------------------------------
+# Bootstrap names the error style "danger".
+MESSAGE_TAGS = {message_constants.ERROR: "danger"}
 
 # --- Internationalization: stored in UTC, shown in Bogotá (spec 7.3, rule 6) ---------------
 LANGUAGE_CODE = "es-co"
