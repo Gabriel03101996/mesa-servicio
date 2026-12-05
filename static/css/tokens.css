@@ -1,7 +1,10 @@
 /*
  * Design tokens (spec 6.5): the palette and typography live only here, so an entity or the
- * company can adjust its identity without touching templates. Priority, SLA and traffic-light
- * colors arrive with their own stories.
+ * company can adjust its identity without touching templates.
+ *
+ * Contrast (RNF-09, WCAG 2.1 AA): every state is a pair --sd-<group>-<state>-bg / -fg, and the
+ * text and icon use -fg on -bg. apps/core/tests/test_design_system.py reads this file and
+ * fails if a -bg has no -fg or a pair is below 4.5:1. Keep the values as #rrggbb.
  */
 :root {
   --sd-color-primary: #0d4f8b;
@@ -10,11 +13,50 @@
   --sd-color-background: #f5f6f8;
   --sd-color-border: #dee2e6;
   --sd-color-text: #212529;
-  --sd-color-text-muted: #6c757d;
+  --sd-color-text-muted: #5c636a;  /* #6c757d gave 4.3:1 on the background */
   --sd-color-sidebar: #13243a;
   --sd-color-sidebar-text: #d5dce6;
   --sd-color-sidebar-active: #ffffff;
   --sd-color-sidebar-active-bg: rgba(255, 255, 255, 0.12);
+
+
+  /* Priority (spec 2.3 and 6.5): P1 red, P2 orange, P3 blue, P4 gray. */
+  --sd-priority-p1-bg: #f8d7da;
+  --sd-priority-p1-fg: #842029;
+  --sd-priority-p2-bg: #ffe5d0;
+  --sd-priority-p2-fg: #8a3b00;
+  --sd-priority-p3-bg: #cfe2ff;
+  --sd-priority-p3-fg: #084298;
+  --sd-priority-p4-bg: #e2e3e5;
+  --sd-priority-p4-fg: #41464b;
+
+  /* SLA (spec 6.5): green > 25 % left, amber <= 25 %, red breached, gray paused. */
+  --sd-sla-ok-bg: #d1e7dd;
+  --sd-sla-ok-fg: #0f5132;
+  --sd-sla-warning-bg: #fff3cd;
+  --sd-sla-warning-fg: #664d03;
+  --sd-sla-breached-bg: #f8d7da;
+  --sd-sla-breached-fg: #842029;
+  --sd-sla-paused-bg: #e2e3e5;
+  --sd-sla-paused-fg: #41464b;
+
+  /* Task traffic light (spec 2.6 and 6.5): on time, at risk, late. */
+  --sd-task-green-bg: #d1e7dd;
+  --sd-task-green-fg: #0f5132;
+  --sd-task-yellow-bg: #fff3cd;
+  --sd-task-yellow-fg: #664d03;
+  --sd-task-red-bg: #f8d7da;
+  --sd-task-red-fg: #842029;
+
+  /* Messages: success, warning, error, information. */
+  --sd-message-success-bg: #d1e7dd;
+  --sd-message-success-fg: #0f5132;
+  --sd-message-warning-bg: #fff3cd;
+  --sd-message-warning-fg: #664d03;
+  --sd-message-error-bg: #f8d7da;
+  --sd-message-error-fg: #842029;
+  --sd-message-info-bg: #cff4fc;
+  --sd-message-info-fg: #055160;
 
   --sd-font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --sd-font-weight-regular: 400;
