@@ -38,7 +38,11 @@ DJANGO_SETTINGS_MODULE = "config.settings.test"
 pythonpath = ["."]
 testpaths = ["apps"]
 python_files = ["test_*.py"]
-addopts = "--strict-markers --cov=apps --cov-report=term-missing:skip-covered"
+# e2e tests live in tests/e2e (outside testpaths) and are also deselected by marker, so the
+# normal run and its coverage never include them. Run them with:
+#   pytest -m e2e tests/e2e --no-cov
+addopts = '--strict-markers -m "not e2e" --cov=apps --cov-report=term-missing:skip-covered'
+markers = ["e2e: end-to-end test with Playwright and live_server (spec 13.1)"]
 
 [tool.coverage.run]
 branch = true

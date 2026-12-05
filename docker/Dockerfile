@@ -1,6 +1,6 @@
 # Imagen única de Mesa de Servicio (docs/especificacion.md §14). Targets:
 #   runtime (por defecto) — producción: Gunicorn, solo dependencias de prod.
-#   dev                   — desarrollo: añade pytest, ruff y mypy.
+#   dev                   — desarrollo: añade pytest, ruff, mypy y Chromium de Playwright.
 
 # --- Construcción ----------------------------------------------------------------------
 FROM python:3.12-slim AS builder
@@ -45,4 +45,11 @@ USER root
 COPY requirements/ /tmp/requirements/
 RUN pip install --require-hashes -r /tmp/requirements/dev.txt \
     && rm -rf /tmp/requirements
+# Chromium for the e2e tests (pytest -m e2e tests/e2e); only in the dev image.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+# libatomic1: needed by the Node runtime bundled with Playwright (missing in the slim image).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
 USER app

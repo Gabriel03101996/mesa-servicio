@@ -33,13 +33,19 @@ class Role(models.TextChoices):
     CONSULTA = "Consulta", _("Consulta")
 
 
-def _is_active_user(user: UserLike) -> bool:
+def is_active_user(user: UserLike) -> bool:
+    """True for an authenticated, active user (anonymous and inactive users are not)."""
     return (
         user is not None
         and not isinstance(user, AnonymousUser)
         and bool(getattr(user, "is_authenticated", False))
         and bool(getattr(user, "is_active", False))
     )
+
+
+def is_active_superuser(user: UserLike) -> bool:
+    """True for an authenticated, active superuser: they pass every check."""
+    return is_active_user(user) and bool(getattr(user, "is_superuser", False))
 
 
 def has_role(user: UserLike, *roles: str) -> bool:
@@ -49,7 +55,7 @@ def has_role(user: UserLike, *roles: str) -> bool:
     ``request.user`` object) hits the database a single time. The cache does not see
     group changes made later in the same request.
     """
-    if not roles or not _is_active_user(user):
+    if not roles or not is_active_user(user):
         return False
     names: frozenset[str] | None = getattr(user, _ROLE_CACHE_ATTR, None)
     if names is None:
@@ -67,9 +73,9 @@ def register_rule(action: str, func: Rule) -> None:
 
 def can(user: UserLike, action: str, obj: Any = None) -> bool:
     """Deny by default. Anonymous/inactive: False. Active superuser: True."""
-    if not _is_active_user(user):
+    if not is_active_user(user):
         return False
-    if getattr(user, "is_superuser", False):
+    if is_active_superuser(user):
         return True
     rule = _RULES.get(action)
     if rule is None:

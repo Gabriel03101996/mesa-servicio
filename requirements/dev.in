@@ -9,6 +9,7 @@ pytest-django>=4.9
 pytest-cov>=5.0
 factory-boy>=3.3
 time-machine>=2.14
+pytest-playwright>=0.7  # e2e (spec 13.1); browsers: playwright install chromium
 ruff>=0.8
 mypy>=1.13
 django-stubs[compatible-mypy]>=5.1

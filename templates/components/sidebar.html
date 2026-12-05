@@ -1,19 +1,19 @@
-{% load i18n %}
-{# Spec 6.2: eight entries in this order. Entries without a screen yet point to "#"; role filtering arrives with T21. #}
+{% load i18n navigation %}
+{# Entries and the roles that see each one come from apps/core/navigation.py (spec 6.2). Entries without a screen yet render disabled. #}
+{% nav_items as items %}
 <aside id="barra-lateral" class="sd-sidebar" :class="panelClass">
   <div class="sd-sidebar-brand">{% trans "Mesa de servicio" %}</div>
   <nav aria-label="{% trans 'Principal' %}">
     <ul class="list-unstyled mb-0">
       {% with current=request.resolver_match.url_name %}
-      <li><a class="sd-nav-link" data-nav-item href="{% url 'home' %}"{% if current == "home" %} aria-current="page"{% endif %}>{% trans "Inicio" %}</a></li>
+      {% for item in items %}
+        {% if item.url_name %}
+      <li><a class="sd-nav-link" data-nav-item href="{% url item.url_name %}"{% if current == item.url_name %} aria-current="page"{% endif %}>{{ item.label }}</a></li>
+        {% else %}
+      <li><a class="sd-nav-link disabled" data-nav-item href="#" aria-disabled="true" tabindex="-1">{{ item.label }}</a></li>
+        {% endif %}
+      {% endfor %}
       {% endwith %}
-      <li><a class="sd-nav-link disabled" data-nav-item href="#" aria-disabled="true" tabindex="-1">{% trans "Tickets" %}</a></li>
-      <li><a class="sd-nav-link disabled" data-nav-item href="#" aria-disabled="true" tabindex="-1">{% trans "Tareas" %}</a></li>
-      <li><a class="sd-nav-link disabled" data-nav-item href="#" aria-disabled="true" tabindex="-1">{% trans "Agenda" %}</a></li>
-      <li><a class="sd-nav-link disabled" data-nav-item href="#" aria-disabled="true" tabindex="-1">{% trans "Contratos" %}</a></li>
-      <li><a class="sd-nav-link disabled" data-nav-item href="#" aria-disabled="true" tabindex="-1">{% trans "Personal" %}</a></li>
-      <li><a class="sd-nav-link disabled" data-nav-item href="#" aria-disabled="true" tabindex="-1">{% trans "Reportes" %}</a></li>
-      <li><a class="sd-nav-link disabled" data-nav-item href="#" aria-disabled="true" tabindex="-1">{% trans "Administración" %}</a></li>
     </ul>
   </nav>
 </aside>

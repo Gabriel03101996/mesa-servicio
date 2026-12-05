@@ -1,0 +1,66 @@
+"""Main navigation: the single place that says who sees each menu entry (spec 6.2).
+
+Visibility is decided with ``has_role`` from ``apps.core.permissions`` (spec 7.3 rule 5).
+Entries whose screen does not exist yet have ``url_name=None`` and render disabled.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from django.utils.functional import Promise
+from django.utils.translation import gettext_lazy as _
+
+from apps.core.permissions import Role, UserLike, has_role, is_active_superuser, is_active_user
+
+ADMIN, COORD, AGENT, REQUESTER, VIEWER = (
+    Role.ADMINISTRADOR,
+    Role.COORDINADOR,
+    Role.AGENTE,
+    Role.SOLICITANTE,
+    Role.CONSULTA,
+)
+
+
+@dataclass(frozen=True)
+class NavItem:
+    key: str
+    label: str | Promise
+    url_name: str | None
+    roles: tuple[Role, ...]
+
+
+# Spec 6.2: eight entries in this order.
+MENU: tuple[NavItem, ...] = (
+    NavItem("home", _("Inicio"), "home", (ADMIN, COORD, AGENT, VIEWER)),
+    NavItem("tickets", _("Tickets"), None, (ADMIN, COORD, AGENT, REQUESTER, VIEWER)),
+    NavItem("tasks", _("Tareas"), None, (ADMIN, COORD, AGENT, VIEWER)),
+    NavItem("agenda", _("Agenda"), None, (ADMIN, COORD, AGENT, VIEWER)),
+    NavItem("contracts", _("Contratos"), None, (ADMIN, COORD, AGENT, VIEWER)),
+    NavItem("staff", _("Personal"), None, (ADMIN, COORD, AGENT)),
+    NavItem("reports", _("Reportes"), None, (ADMIN, COORD, AGENT, VIEWER)),
+    NavItem("admin", _("Administración"), None, (ADMIN, COORD)),
+)
+
+NEW_TICKET_ROLES: tuple[Role, ...] = (ADMIN, COORD, AGENT, REQUESTER)
+
+# An authenticated user without any role sees only these entries.
+ROLELESS_KEYS: frozenset[str] = frozenset({"home"})
+
+ALL_ROLES: tuple[Role, ...] = tuple(Role)
+
+
+def visible_items(user: UserLike) -> list[NavItem]:
+    """Menu entries ``user`` may see, in menu order. Anonymous or inactive: none."""
+    if is_active_superuser(user):
+        return list(MENU)
+    if not is_active_user(user):
+        return []
+    if not has_role(user, *ALL_ROLES):
+        return [item for item in MENU if item.key in ROLELESS_KEYS]
+    return [item for item in MENU if has_role(user, *item.roles)]
+
+
+def can_create_ticket(user: UserLike) -> bool:
+    """Whether the "Nuevo ticket" button is shown (every role except Consulta)."""
+    return is_active_superuser(user) or has_role(user, *NEW_TICKET_ROLES)

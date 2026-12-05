@@ -8,12 +8,14 @@ from html.parser import HTMLParser
 import pytest
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth.models import Group
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.backends.cache import SessionStore
 from django.contrib.staticfiles import finders
 from django.test import Client, RequestFactory
 
 from apps.accounts.models import User
+from apps.core.permissions import Role
 from apps.dashboard.views import home
 
 pytestmark = pytest.mark.django_db
@@ -68,7 +70,10 @@ class PageParser(HTMLParser):
 
 @pytest.fixture
 def user() -> User:
-    return User.objects.create_user("ana.perez@example.co", "pass-12345-xyz", full_name="Ana Pérez")
+    """An Administrador: sees the eight entries and "Nuevo ticket" (menu by role: T21)."""
+    user = User.objects.create_user("ana.perez@example.co", "pass-12345-xyz", full_name="Ana Pérez")
+    user.groups.add(Group.objects.get_or_create(name=Role.ADMINISTRADOR.value)[0])
+    return user
 
 
 @pytest.fixture

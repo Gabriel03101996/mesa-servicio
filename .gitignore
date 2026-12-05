@@ -31,3 +31,6 @@ var/
 
 # Celery beat (scheduler por defecto)
 celerybeat-schedule*
+
+# Playwright (pytest -m e2e --tracing)
+test-results/
