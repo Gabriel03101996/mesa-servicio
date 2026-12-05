@@ -1,6 +1,5 @@
 """FND-04: error pages, CSRF failure view, preview routes and Sentry (spec 12.3, 12.4)."""
 
-import importlib
 from typing import Any
 from unittest import mock
 
@@ -8,10 +7,11 @@ import pytest
 from django.core.exceptions import PermissionDenied, SuspiciousOperation
 from django.http import HttpRequest, HttpResponse
 from django.test import Client, RequestFactory
-from django.urls import clear_url_caches, path
+from django.urls import clear_url_caches, include, path
 
 from apps.core import error_views, observability
 from apps.core.logging import LogContext, reset_context, set_context
+from apps.core.tests.helpers import reload_root_urls
 
 TECHNICAL = ("Traceback", "RuntimeError", "Django", "boom", ".py", "settings")
 CSRF_TEXT = "La página expiró por seguridad. Recárguela e intente de nuevo."
@@ -29,6 +29,7 @@ urlpatterns = [
     path("denied/", _raise(PermissionDenied("boom"))),
     path("crash/", _raise(RuntimeError("boom"))),
     path("post/", lambda request: HttpResponse("ok")),
+    path("", include("apps.dashboard.urls")),  # base.html links to "home"
 ]
 handler400 = "apps.core.error_views.bad_request"
 handler403 = "apps.core.error_views.permission_denied"
@@ -116,18 +117,9 @@ def test_fnd04_csrf_failure_view_is_configured(settings: Any) -> None:
     assert settings.CSRF_FAILURE_VIEW == "apps.core.error_views.csrf_failure"
 
 
-def _reload_urls(settings: Any, debug: bool) -> Any:
-    settings.ROOT_URLCONF = "config.urls"
-    settings.DEBUG = debug
-    import config.urls
-
-    clear_url_caches()
-    return importlib.reload(config.urls)
-
-
 @pytest.mark.django_db
 def test_fnd04_preview_routes_absent_when_debug_false(settings: Any, client: Client) -> None:
-    module = _reload_urls(settings, debug=False)
+    module = reload_root_urls(settings, debug=False)
     try:
         assert not any("__errores__" in str(p.pattern) for p in module.urlpatterns)
         assert client.get("/__errores__/500/").status_code == 404
@@ -140,12 +132,12 @@ def test_fnd04_preview_routes_absent_when_debug_false(settings: Any, client: Cli
 def test_fnd04_preview_routes_present_when_debug_true(
     settings: Any, client: Client, code: int
 ) -> None:
-    _reload_urls(settings, debug=True)
+    reload_root_urls(settings, debug=True)
     try:
         assert client.get(f"/__errores__/{code}/").status_code == code
         assert client.get("/__errores__/418/").status_code == 404
     finally:
-        _reload_urls(settings, debug=False)
+        reload_root_urls(settings, debug=False)
 
 
 def test_fnd04_sentry_inactive_without_dsn() -> None:

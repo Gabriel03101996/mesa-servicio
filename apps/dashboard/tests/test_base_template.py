@@ -147,5 +147,5 @@ def test_fnd06_django_messages_are_rendered(rf: RequestFactory, user: User) -> N
     messages.error(request, "No se pudo guardar.")
 
     body = home(request).content.decode()
-    assert 'class="alert alert-danger alert-dismissible fade show" role="alert"' in body
+    assert 'class="alert sd-alert sd-alert--error alert-dismissible fade show" role="alert"' in body
     assert "No se pudo guardar." in body
