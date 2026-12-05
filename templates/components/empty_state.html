@@ -1,0 +1,14 @@
+{% load i18n %}{% comment %}
+Empty state (spec 6.5: say why it is empty and offer the action that fills it). Parameters:
+  title        heading (required)
+  text         explanation (required)
+  action_label, action_url  optional primary action
+  icon         optional Bootstrap Icons name; "inbox" by default
+  heading      heading level, 2 by default (use 1 when it is the page title)
+Example: {% include "components/empty_state.html" with title=_("No hay tickets") text=_("…") %}
+{% endcomment %}<div class="sd-empty-state">
+  <i class="bi bi-{{ icon|default:"inbox" }} sd-empty-state-icon" aria-hidden="true"></i>
+  {% if heading == 1 or heading == "1" %}<h1 class="sd-page-title mt-3">{{ title }}</h1>{% else %}<h2 class="sd-block-title mt-3">{{ title }}</h2>{% endif %}
+  <p class="sd-empty-state-text">{{ text }}</p>
+  {% if action_url and action_label %}{% include "components/button.html" with label=action_label href=action_url variant="primary" icon=action_icon only %}{% endif %}
+</div>

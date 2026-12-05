@@ -1,4 +1,2 @@
-<div class="alert alert-danger" role="alert">
-  {{ message }}
-  {% if action_url %}<a href="{{ action_url }}" class="alert-link">{{ action_label }}</a>{% endif %}
-</div>
+{# Kept for DomainErrorMiddleware (spec 12.1): an htmx error fragment built on message.html. #}
+{% include "components/message.html" with level="error" text=message action_url=action_url action_label=action_label %}

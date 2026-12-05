@@ -1,0 +1,10 @@
+{% load i18n %}{% comment %}
+Button (spec 6.1.1). Parameters:
+  label    visible text (required)
+  variant  "primary" (default) or "secondary": one primary action per screen
+  icon     optional Bootstrap Icons name without the "bi-" prefix, e.g. "plus-lg"
+  href     renders a link styled as a button; otherwise a <button>
+  type     button type: "submit" (default), "button" or "reset"
+  name, value, disabled  optional
+Example: {% include "components/button.html" with label=_("Nuevo ticket") icon="plus-lg" href=url %}
+{% endcomment %}{% with css=variant|default:"primary" %}{% if href %}<a href="{% if disabled %}#{% else %}{{ href }}{% endif %}" class="btn {% if css == "secondary" %}btn-outline-secondary{% else %}btn-primary{% endif %} d-inline-flex align-items-center gap-2{% if disabled %} disabled{% endif %}"{% if disabled %} aria-disabled="true" tabindex="-1"{% endif %}>{% else %}<button type="{{ type|default:"submit" }}" class="btn {% if css == "secondary" %}btn-outline-secondary{% else %}btn-primary{% endif %} d-inline-flex align-items-center gap-2"{% if name %} name="{{ name }}"{% endif %}{% if value %} value="{{ value }}"{% endif %}{% if disabled %} disabled{% endif %}>{% endif %}{% if icon %}<i class="bi bi-{{ icon }}" aria-hidden="true"></i>{% endif %}<span>{{ label }}</span><span class="htmx-indicator spinner-border spinner-border-sm" aria-hidden="true"></span><span class="htmx-indicator visually-hidden">{% trans "Procesando…" %}</span>{% if href %}</a>{% else %}</button>{% endif %}{% endwith %}

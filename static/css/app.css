@@ -18,6 +18,75 @@ body {
   --bs-btn-disabled-border-color: var(--sd-color-primary);
 }
 
+.btn-outline-secondary {
+  --bs-btn-color: var(--sd-color-text-muted);
+  --bs-btn-border-color: var(--sd-color-text-muted);
+  --bs-btn-hover-bg: var(--sd-color-text-muted);
+  --bs-btn-hover-border-color: var(--sd-color-text-muted);
+  --bs-btn-hover-color: var(--sd-color-primary-contrast);
+}
+
+/* --- Status badges (spec 6.1.3: text + icon + color) ----------------------------------- */
+.sd-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--sd-badge-fg);
+  border-radius: 999px;
+  background: var(--sd-badge-bg);
+  color: var(--sd-badge-fg);
+  font-size: 0.875rem;
+  font-weight: var(--sd-font-weight-bold);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.sd-badge-detail { font-weight: var(--sd-font-weight-regular); }
+.sd-badge--p1 { --sd-badge-bg: var(--sd-priority-p1-bg); --sd-badge-fg: var(--sd-priority-p1-fg); }
+.sd-badge--p2 { --sd-badge-bg: var(--sd-priority-p2-bg); --sd-badge-fg: var(--sd-priority-p2-fg); }
+.sd-badge--p3 { --sd-badge-bg: var(--sd-priority-p3-bg); --sd-badge-fg: var(--sd-priority-p3-fg); }
+.sd-badge--p4 { --sd-badge-bg: var(--sd-priority-p4-bg); --sd-badge-fg: var(--sd-priority-p4-fg); }
+.sd-badge--sla-ok { --sd-badge-bg: var(--sd-sla-ok-bg); --sd-badge-fg: var(--sd-sla-ok-fg); }
+.sd-badge--sla-warning { --sd-badge-bg: var(--sd-sla-warning-bg); --sd-badge-fg: var(--sd-sla-warning-fg); }
+.sd-badge--sla-breached { --sd-badge-bg: var(--sd-sla-breached-bg); --sd-badge-fg: var(--sd-sla-breached-fg); }
+.sd-badge--sla-paused { --sd-badge-bg: var(--sd-sla-paused-bg); --sd-badge-fg: var(--sd-sla-paused-fg); }
+.sd-badge--task-green { --sd-badge-bg: var(--sd-task-green-bg); --sd-badge-fg: var(--sd-task-green-fg); }
+.sd-badge--task-yellow { --sd-badge-bg: var(--sd-task-yellow-bg); --sd-badge-fg: var(--sd-task-yellow-fg); }
+.sd-badge--task-red { --sd-badge-bg: var(--sd-task-red-bg); --sd-badge-fg: var(--sd-task-red-fg); }
+
+/* --- Messages ---------------------------------------------------------------------------- */
+.sd-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  background: var(--sd-alert-bg);
+  color: var(--sd-alert-fg);
+  border: 1px solid var(--sd-alert-fg);
+}
+.sd-alert .alert-link { color: inherit; }
+.sd-alert-icon { font-size: 1.125rem; line-height: 1.4; }
+.sd-alert--success { --sd-alert-bg: var(--sd-message-success-bg); --sd-alert-fg: var(--sd-message-success-fg); }
+.sd-alert--warning { --sd-alert-bg: var(--sd-message-warning-bg); --sd-alert-fg: var(--sd-message-warning-fg); }
+.sd-alert--error { --sd-alert-bg: var(--sd-message-error-bg); --sd-alert-fg: var(--sd-message-error-fg); }
+.sd-alert--info { --sd-alert-bg: var(--sd-message-info-bg); --sd-alert-fg: var(--sd-message-info-fg); }
+
+/* --- Empty state (spec 6.5: explain why and offer the action) ---------------------------- */
+.sd-empty-state {
+  max-width: 32rem;
+  margin: 3rem auto;
+  padding: 2rem;
+  text-align: center;
+  background: var(--sd-color-surface);
+  border: 1px solid var(--sd-color-border);
+  border-radius: 0.5rem;
+}
+.sd-empty-state-icon { font-size: 2.5rem; color: var(--sd-color-text-muted); }
+.sd-empty-state-text { color: var(--sd-color-text-muted); }
+
+/* Button loading indicator: shown only while its htmx request runs (spec 6.5). */
+.btn .htmx-indicator { display: none; }
+.btn.htmx-request .htmx-indicator, .htmx-request .btn .htmx-indicator { display: inline-block; }
+
 [x-cloak] { display: none !important; }
 
 /* --- Sidebar: fixed on large screens, off-canvas below lg ------------------------------- */
@@ -78,11 +147,18 @@ body {
   border-bottom: 1px solid var(--sd-color-border);
 }
 .sd-search { max-width: 32rem; }
+.sd-topbar-brand {
+  font-size: var(--sd-font-size-block-title);
+  font-weight: var(--sd-font-weight-bold);
+  color: var(--sd-color-text);
+  text-decoration: none;
+}
 
 @media (min-width: 992px) {
   .sd-sidebar { transform: none; visibility: visible; }
   .sd-backdrop { display: none !important; }
   .sd-main { margin-left: var(--sd-sidebar-width); }
+  .sd-main.sd-main--full { margin-left: 0; }
 }
 
 /* htmx indicator styles (htmx.config.includeIndicatorStyles is off so htmx injects no

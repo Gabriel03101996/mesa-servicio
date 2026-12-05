@@ -5,6 +5,7 @@ from django.contrib import admin
 from django.urls import URLPattern, URLResolver, include, path
 
 from apps.core.error_views import preview_error
+from apps.core.views import component_catalog
 
 handler400 = "apps.core.error_views.bad_request"
 handler403 = "apps.core.error_views.permission_denied"
@@ -17,4 +18,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
 ]
 
 if settings.DEBUG:
-    urlpatterns.append(path("__errores__/<int:code>/", preview_error))
+    urlpatterns += [
+        path("__errores__/<int:code>/", preview_error),
+        path("__componentes__/", component_catalog, name="component_catalog"),
+    ]

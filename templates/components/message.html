@@ -1,0 +1,9 @@
+{% load i18n %}{% comment %}
+Message (success, warning, error, information). Parameters:
+  level        "success", "warning", "error" or "info" (Django's "danger" counts as error;
+               anything else, such as "debug", is shown as info)
+  text         the message (required)
+  dismissible  adds a close button
+  action_url, action_label  optional link inside the message
+Example: {% include "components/message.html" with level="success" text=_("Guardado") %}
+{% endcomment %}{% if level == "success" %}{% trans "Éxito" as kind %}{% with css="success" icon="check-circle-fill" %}{% include "components/_message_body.html" %}{% endwith %}{% elif level == "warning" %}{% trans "Aviso" as kind %}{% with css="warning" icon="exclamation-triangle-fill" %}{% include "components/_message_body.html" %}{% endwith %}{% elif level == "error" or level == "danger" %}{% trans "Error" as kind %}{% with css="error" icon="x-circle-fill" %}{% include "components/_message_body.html" %}{% endwith %}{% else %}{% trans "Información" as kind %}{% with css="info" icon="info-circle-fill" %}{% include "components/_message_body.html" %}{% endwith %}{% endif %}

@@ -1,0 +1,5 @@
+{% load i18n %}<div class="alert sd-alert sd-alert--{{ css }}{% if dismissible %} alert-dismissible fade show{% endif %}" role="{% if css == "error" or css == "warning" %}alert{% else %}status{% endif %}">
+  <i class="bi bi-{{ icon }} sd-alert-icon" aria-hidden="true"></i>
+  <div><span class="visually-hidden">{{ kind }}: </span>{{ text }}{% if action_url %} <a href="{{ action_url }}" class="alert-link">{{ action_label }}</a>{% endif %}</div>
+  {% if dismissible %}<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="{% trans 'Cerrar' %}"></button>{% endif %}
+</div>

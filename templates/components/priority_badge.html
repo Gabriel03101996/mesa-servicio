@@ -1,0 +1,4 @@
+{% load i18n %}{% comment %}
+Priority badge (spec 2.3, 6.5). Parameter: level, 1 to 4 (number or string).
+Example: {% include "components/priority_badge.html" with level=ticket.priority %}
+{% endcomment %}{% with lvl=level|stringformat:"s" %}{% if lvl == "1" %}<span class="sd-badge sd-badge--p1"><i class="bi bi-exclamation-octagon-fill" aria-hidden="true"></i>{% trans "P1 Crítica" %}</span>{% elif lvl == "2" %}<span class="sd-badge sd-badge--p2"><i class="bi bi-arrow-up-circle-fill" aria-hidden="true"></i>{% trans "P2 Alta" %}</span>{% elif lvl == "3" %}<span class="sd-badge sd-badge--p3"><i class="bi bi-dash-circle-fill" aria-hidden="true"></i>{% trans "P3 Media" %}</span>{% elif lvl == "4" %}<span class="sd-badge sd-badge--p4"><i class="bi bi-arrow-down-circle-fill" aria-hidden="true"></i>{% trans "P4 Baja" %}</span>{% endif %}{% endwith %}

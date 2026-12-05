@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% load i18n %}
+{# Development catalog (FND-06): every component and variant, with the include that produces it. #}
+
+{% block title %}{% trans "Catálogo de componentes" %} · {% trans "Mesa de servicio" %}{% endblock %}
+
+{% block content %}
+  <h1 class="sd-page-title mb-2">{% trans "Catálogo de componentes" %}</h1>
+  <p class="text-body-secondary mb-4">{% trans "Solo visible con DEBUG=True. Cada componente se usa con include y parámetros; ver el comentario al inicio de su plantilla." %}</p>
+
+  <section class="mb-5" aria-labelledby="cat-botones">
+    <h2 id="cat-botones" class="sd-block-title">{% trans "Botones" %}</h2>
+    <code class="d-block small mb-2">components/button.html · label, variant, icon, href, type, name, value, disabled</code>
+    <div class="d-flex flex-wrap gap-2">
+      {% trans "Nuevo ticket" as l1 %}{% include "components/button.html" with label=l1 icon="plus-lg" type="button" only %}
+      {% trans "Exportar" as l2 %}{% include "components/button.html" with label=l2 variant="secondary" icon="download" type="button" only %}
+      {% trans "Ir a Inicio" as l3 %}{% include "components/button.html" with label=l3 variant="secondary" href="/" only %}
+      {% trans "No disponible" as l4 %}{% include "components/button.html" with label=l4 disabled=True type="button" only %}
+    </div>
+  </section>
+
+  <section class="mb-5" aria-labelledby="cat-prioridad">
+    <h2 id="cat-prioridad" class="sd-block-title">{% trans "Prioridad" %}</h2>
+    <code class="d-block small mb-2">components/priority_badge.html · level=1..4</code>
+    <div class="d-flex flex-wrap gap-2">
+      {% include "components/priority_badge.html" with level=1 only %}
+      {% include "components/priority_badge.html" with level=2 only %}
+      {% include "components/priority_badge.html" with level=3 only %}
+      {% include "components/priority_badge.html" with level=4 only %}
+    </div>
+  </section>
+
+  <section class="mb-5" aria-labelledby="cat-sla">
+    <h2 id="cat-sla" class="sd-block-title">{% trans "SLA" %}</h2>
+    <code class="d-block small mb-2">components/sla_badge.html · state=ok|warning|breached|paused, remaining</code>
+    <div class="d-flex flex-wrap gap-2">
+      {% trans "Vence en 6 h" as r1 %}{% include "components/sla_badge.html" with state="ok" remaining=r1 only %}
+      {% trans "Vence en 45 min" as r2 %}{% include "components/sla_badge.html" with state="warning" remaining=r2 only %}
+      {% trans "Venció hace 2 h" as r3 %}{% include "components/sla_badge.html" with state="breached" remaining=r3 only %}
+      {% trans "Quedan 3 h" as r4 %}{% include "components/sla_badge.html" with state="paused" remaining=r4 only %}
+    </div>
+  </section>
+
+  <section class="mb-5" aria-labelledby="cat-tareas">
+    <h2 id="cat-tareas" class="sd-block-title">{% trans "Semáforo de tareas" %}</h2>
+    <code class="d-block small mb-2">components/task_health_badge.html · health=green|yellow|red</code>
+    <div class="d-flex flex-wrap gap-2">
+      {% include "components/task_health_badge.html" with health="green" only %}
+      {% include "components/task_health_badge.html" with health="yellow" only %}
+      {% include "components/task_health_badge.html" with health="red" only %}
+    </div>
+  </section>
+
+  <section class="mb-5" aria-labelledby="cat-mensajes">
+    <h2 id="cat-mensajes" class="sd-block-title">{% trans "Mensajes" %}</h2>
+    <code class="d-block small mb-2">components/message.html · level=success|warning|error|info, text, dismissible, action_url, action_label</code>
+    {% trans "Guardado." as m1 %}{% include "components/message.html" with level="success" text=m1 dismissible=True only %}
+    {% trans "El contrato vence en 15 días." as m2 %}{% include "components/message.html" with level="warning" text=m2 only %}
+    {% trans "No se pudo enviar la respuesta." as m3 %}{% trans "Reintentar" as a3 %}{% include "components/message.html" with level="error" text=m3 action_url="#" action_label=a3 only %}
+    {% trans "Hay 3 tickets nuevos sin asignar." as m4 %}{% include "components/message.html" with level="info" text=m4 only %}
+  </section>
+
+  <section class="mb-5" aria-labelledby="cat-vacio">
+    <h2 id="cat-vacio" class="sd-block-title">{% trans "Estado vacío" %}</h2>
+    <code class="d-block small mb-2">components/empty_state.html · title, text, action_label, action_url, action_icon, icon, heading</code>
+    {% trans "No tiene tickets asignados" as t1 %}{% trans "Cuando tome un ticket o se lo asignen, aparecerá aquí." as x1 %}{% trans "Ver sin asignar" as al1 %}
+    {% include "components/empty_state.html" with title=t1 text=x1 action_label=al1 action_url="#" only %}
+    {% trans "Sin eventos esta semana" as t2 %}{% trans "No hay fechas importantes entre el lunes y el domingo." as x2 %}
+    {% include "components/empty_state.html" with title=t2 text=x2 icon="calendar-x" only %}
+  </section>
+{% endblock %}

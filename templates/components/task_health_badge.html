@@ -1,0 +1,4 @@
+{% load i18n %}{% comment %}
+Task traffic light (spec 2.6, 6.5). Parameter: health, "green", "yellow" or "red".
+Example: {% include "components/task_health_badge.html" with health=task.health %}
+{% endcomment %}{% if health == "green" %}<span class="sd-badge sd-badge--task-green"><i class="bi bi-check-circle-fill" aria-hidden="true"></i>{% trans "A tiempo" %}</span>{% elif health == "yellow" %}<span class="sd-badge sd-badge--task-yellow"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>{% trans "En riesgo" %}</span>{% elif health == "red" %}<span class="sd-badge sd-badge--task-red"><i class="bi bi-x-circle-fill" aria-hidden="true"></i>{% trans "Atrasada" %}</span>{% endif %}

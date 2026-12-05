@@ -1,0 +1,6 @@
+{% load i18n %}{% comment %}
+SLA badge (spec 6.5). The SLA service computes the state; this only shows it.
+  state      "ok" (more than 25 % left), "warning" (25 % or less), "breached" or "paused"
+  remaining  time in words, e.g. "Vence en 2 h" (shown next to the state)
+Example: {% include "components/sla_badge.html" with state="warning" remaining=_("Vence en 2 h") %}
+{% endcomment %}{% if state == "ok" %}<span class="sd-badge sd-badge--sla-ok"><i class="bi bi-clock-fill" aria-hidden="true"></i>{% trans "A tiempo" %}{% elif state == "warning" %}<span class="sd-badge sd-badge--sla-warning"><i class="bi bi-hourglass-split" aria-hidden="true"></i>{% trans "Por vencer" %}{% elif state == "breached" %}<span class="sd-badge sd-badge--sla-breached"><i class="bi bi-x-octagon-fill" aria-hidden="true"></i>{% trans "Incumplido" %}{% elif state == "paused" %}<span class="sd-badge sd-badge--sla-paused"><i class="bi bi-pause-circle-fill" aria-hidden="true"></i>{% trans "Pausado" %}{% endif %}{% if state == "ok" or state == "warning" or state == "breached" or state == "paused" %}{% if remaining %}<span class="sd-badge-detail">· {{ remaining }}</span>{% endif %}</span>{% endif %}
