@@ -1,13 +1,16 @@
-"""Standalone error pages (spec 12.3).
+"""Error pages (spec 12.3).
 
-These views must work when everything else is broken, so they render with
-``render_to_string`` and no request: no context processors, session, user or database.
-The shared look arrives with FND-06 (``base.html``).
+400, 403 and 404 extend ``base.html`` and render with the request, so the layout knows
+whether there is a session (sessions live in Redis, so this reads no database table).
+The 500 and the CSRF failure page must work when everything else is broken: they render
+with ``render_to_string`` and no request, so no context processors, session, user or
+database.
 """
 
 from __future__ import annotations
 
 from django.http import Http404, HttpRequest, HttpResponse
+from django.shortcuts import render
 from django.template.loader import render_to_string
 from django.utils.translation import gettext as _
 
@@ -20,16 +23,20 @@ def _page(template: str, status: int, **context: object) -> HttpResponse:
     return HttpResponse(render_to_string(template, context), status=status)
 
 
+def _app_page(request: HttpRequest, template: str, status: int) -> HttpResponse:
+    return render(request, template, {"request_id": get_request_id()}, status=status)
+
+
 def bad_request(request: HttpRequest, exception: Exception | None = None) -> HttpResponse:
-    return _page("400.html", 400)
+    return _app_page(request, "400.html", 400)
 
 
 def permission_denied(request: HttpRequest, exception: Exception | None = None) -> HttpResponse:
-    return _page("403.html", 403)
+    return _app_page(request, "403.html", 403)
 
 
 def page_not_found(request: HttpRequest, exception: Exception | None = None) -> HttpResponse:
-    return _page("404.html", 404)
+    return _app_page(request, "404.html", 404)
 
 
 def server_error(request: HttpRequest) -> HttpResponse:
