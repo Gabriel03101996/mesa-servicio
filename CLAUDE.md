@@ -66,3 +66,5 @@ views.py, urls.py, tasks.py, admin.py, tests/.
 - No agregues dependencias, módulos ni funciones fuera de la tarea sin preguntar.
 - Si la especificación es ambigua o contradictoria, detente y pregunta.
 - Mensajes de commit: `tipo(ID): descripción`, por ejemplo `feat(FND-03): custom user model`.
+- No hagas commits ni push: el desarrollador los hace después de verificar la tarea.
+- No ejecutes migrate en la base de desarrollo sin mostrarme antes la migración.
