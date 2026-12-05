@@ -45,7 +45,7 @@ USER root
 COPY requirements/ /tmp/requirements/
 RUN pip install --require-hashes -r /tmp/requirements/dev.txt \
     && rm -rf /tmp/requirements
-# Chromium for the e2e tests (pytest -m e2e tests/e2e); only in the dev image.
+# Chromium for the e2e tests (pytest -m e2e); only in the dev image.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 # libatomic1: needed by the Node runtime bundled with Playwright (missing in the slim image).
 RUN apt-get update \

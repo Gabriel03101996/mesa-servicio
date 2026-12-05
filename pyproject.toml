@@ -34,15 +34,17 @@ select = [
 known-first-party = ["apps", "config"]
 
 [tool.pytest.ini_options]
-DJANGO_SETTINGS_MODULE = "config.settings.test"
 pythonpath = ["."]
-testpaths = ["apps"]
+testpaths = ["apps", "tests"]
 python_files = ["test_*.py"]
-# e2e tests live in tests/e2e (outside testpaths) and are also deselected by marker, so the
-# normal run and its coverage never include them. Run them with:
-#   pytest -m e2e tests/e2e --no-cov
-addopts = '--strict-markers -m "not e2e" --cov=apps --cov-report=term-missing:skip-covered'
-markers = ["e2e: end-to-end test with Playwright and live_server (spec 13.1)"]
+# --ds: the settings always come from config.settings.test. pytest-django gives the command
+#   line (addopts included) priority over DJANGO_SETTINGS_MODULE, which the web container
+#   sets to config.settings.dev through .env; an ini key would lose to that variable.
+# -m "not e2e": plain "pytest" deselects the e2e tests (tests/e2e), so they never count for
+#   coverage. "pytest -m e2e" overrides it and runs only them; the root conftest.py then
+#   turns coverage off for that run.
+addopts = '--ds=config.settings.test --strict-markers -m "not e2e" --cov=apps --cov-report=term-missing:skip-covered'
+markers = ["e2e: end-to-end test with Playwright and live_server (spec 13.1); run: pytest -m e2e"]
 
 [tool.coverage.run]
 branch = true

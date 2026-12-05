@@ -355,3 +355,10 @@ def test_spec14_2_dev_settings_load_with_debug_on() -> None:
     result = run_python(code, valid_env(), settings_module="config.settings.dev")
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "True"
+
+
+def test_fnd06_pytest_uses_test_settings() -> None:
+    """pytest forces config.settings.test (--ds in addopts), even when the environment of
+    the web container sets DJANGO_SETTINGS_MODULE=config.settings.dev."""
+    assert settings.SETTINGS_MODULE == "config.settings.test"
+    assert settings.PASSWORD_HASHERS == ["django.contrib.auth.hashers.MD5PasswordHasher"]

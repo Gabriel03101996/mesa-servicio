@@ -1,6 +1,6 @@
 # Librerías de terceros para las pruebas e2e (tests/e2e/vendor)
 
-Solo las usan las pruebas extremo a extremo (`pytest -m e2e tests/e2e`). No forman parte de
+Solo las usan las pruebas extremo a extremo (`pytest -m e2e`). No forman parte de
 los estáticos de la aplicación ni de la imagen de producción. El archivo es una copia sin
 modificar del paquete publicado en npm.
 
@@ -21,4 +21,4 @@ Integridad del tarball verificada contra `dist.integrity`:
 
 Se sigue el mismo procedimiento que en `static/vendor/README.md`: consultar la versión,
 verificar `dist.integrity`, copiar `axe.min.js`, recalcular el SHA-384, actualizar esta
-tabla y ejecutar `pytest -m e2e tests/e2e --no-cov`.
+tabla y ejecutar `pytest -m e2e`.

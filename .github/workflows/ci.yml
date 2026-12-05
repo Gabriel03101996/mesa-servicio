@@ -254,9 +254,10 @@ jobs:
       - name: Install Playwright Chromium
         run: playwright install --with-deps chromium
 
-      # --no-cov: la cobertura (RNF-11) la mide el job tests; aquí el umbral fallaría.
+      # Sin ruta: testpaths incluye tests/. Sin --no-cov: con "-m e2e" el conftest.py de la
+      # raíz apaga la cobertura, que mide el job tests (RNF-11).
       - name: pytest e2e
-        run: pytest -m e2e tests/e2e --no-cov --tracing retain-on-failure
+        run: pytest -m e2e --tracing retain-on-failure
 
       - name: Upload Playwright traces
         if: failure()

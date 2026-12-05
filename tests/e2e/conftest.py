@@ -1,9 +1,9 @@
 """Shared fixtures for the end-to-end tests (spec 13.1).
 
-Run with ``pytest -m e2e tests/e2e --no-cov``. The browser talks to pytest-django's
-``live_server``, which runs in a thread of this same process: sessions live in the
-LocMem cache (config.settings.test), so a session created here with ``force_login`` is
-valid for the browser too.
+Run with ``pytest -m e2e`` (the root conftest.py switches coverage off for that run).
+The browser talks to pytest-django's ``live_server``, which runs in a thread of this same
+process: sessions live in the LocMem cache (config.settings.test), so a session created
+here with ``force_login`` is valid for the browser too.
 """
 
 from __future__ import annotations
