@@ -413,7 +413,7 @@ Cada app sigue la misma estructura interna: models.py, services.py (operaciones 
 
 ## 8. Modelo de datos
 
-Treinta y cinco modelos repartidos en las once apps. Todos heredan de un modelo base con created\_at, updated\_at, created\_by y updated\_by; las claves primarias son BigAutoField y nada se borra físicamente salvo lo indicado en la política de retención (RNF-08).
+Treinta y seis modelos repartidos en las once apps. Todos heredan de un modelo base con created\_at, updated\_at, created\_by y updated\_by; las claves primarias son BigAutoField y nada se borra físicamente salvo lo indicado en la política de retención (RNF-08).
 
 ### 8.1 Convenciones
 
@@ -421,7 +421,7 @@ Treinta y cinco modelos repartidos en las once apps. Todos heredan de un modelo 
 - Estados y tipos como TextChoices; montos en DecimalField(18, 2); fechas con zona horaria.
 - Datos sensibles (documento de identidad, credenciales de buzón) cifrados en reposo con Fernet; la clave vive en variable de entorno.
 - Restricciones de negocio también en la base de datos (UniqueConstraint, CheckConstraint), no solo en formularios.
-- Los modelos con historial usan django-simple-history: User, Ticket, Contract, StaffMember, Task y la configuración ITIL.
+- Los modelos con historial usan django-simple-history: User, Ticket, Entity, Contract, StaffMember, Task y la configuración ITIL.
 
 ### 8.2 Entidades por app
 
@@ -440,7 +440,8 @@ Treinta y cinco modelos repartidos en las once apps. Todos heredan de un modelo 
 | staff | SupportGroup | name, level (N1-N3), coordinator (FK User) | name único |
 | staff | StaffMember | user (1:1, opcional), document\_number (cifrado), position, level, groups (M2M), skills (M2M Service), hire\_date, status | — |
 | staff | Absence | staff, start\_date, end\_date, kind | CHECK end\_date ≥ start\_date |
-| contracts | Entity | nit, dv, name, email\_domains (ArrayField), main\_contact | nit único; CHECK del dígito de verificación en el servicio |
+| contracts | Entity | nit, dv, name, is\_placeholder, main\_contact\_name, main\_contact\_email, main\_contact\_phone (texto, sin FK a accounts), is\_active | nit solo dígitos, entre 6 y 10; nit único cuando no es placeholder; nit obligatorio salvo placeholder; como máximo una entidad placeholder ("Por identificar", MAIL-04); el dígito de verificación (algoritmo DIAN) se valida en el modelo y el servicio |
+| contracts | EntityDomain | entity, domain | domain en minúsculas y único en toda la tabla; se rechazan formatos inválidos y dominios de correo público (lista configurable PUBLIC\_EMAIL\_DOMAINS) |
 | contracts | Contract | number, entity, object, modality, value, start\_date, end\_date, entity\_supervisor, internal\_owner, status, contracted\_hours, sla\_policy | único (entity, number); índice (status, end\_date) |
 | contracts | ContractAmendment | contract, kind (otrosí, prórroga, adición, suspensión), date, new\_end\_date, value\_delta, description | — |
 | contracts | InsurancePolicy | contract, kind, insurer, number, start\_date, end\_date | índice end\_date |
@@ -492,7 +493,7 @@ Credenciales cifradas en Mailbox.credentials. Si una lectura falla tres veces se
    1. Ticket encontrado y abierto o resuelto → comentario público; si estaba Resuelto, se reabre (regla 2.5).
    2. Ticket encontrado y cerrado o cancelado → ticket nuevo vinculado como "relacionado con".
    3. Sin ticket → ticket nuevo.
-5. **Solicitante**: Contact por correo del remitente, o se crea; entidad por dominio del correo (Entity.email\_domains) o "Por identificar". Si responde a un ticket alguien distinto del solicitante y de otra entidad, el comentario entra como nota interna marcada "remitente no reconocido".
+5. **Solicitante**: Contact por correo del remitente, o se crea; entidad por dominio del correo (EntityDomain) o "Por identificar". Si responde a un ticket alguien distinto del solicitante y de otra entidad, el comentario entra como nota interna marcada "remitente no reconocido".
 6. **Contenido**: se usa la parte text/plain; si solo hay HTML, se sanea con nh3 (sin scripts, estilos ni imágenes remotas). En respuestas se recorta el texto citado (separadores "El … escribió:", "On … wrote:", bloque "De: / Enviado:" de Outlook); el original completo queda en el .eml.
 7. **Anexos**: cada parte con nombre de archivo o Content-ID se valida por extensión, tamaño, tipo real (python-magic) y ClamAV. Las válidas se guardan como Attachment con hash SHA-256; las inválidas generan nota interna y se informan en el acuse.
 8. **Cierre**: InboundEmail queda procesado con el ticket enlazado; se encola el acuse de recibo con transaction.on\_commit.

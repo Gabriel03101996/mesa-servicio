@@ -5,6 +5,7 @@ existing rows (role groups only receive the table permissions they lack). Everyt
 in one transaction; ``--dry-run`` runs the same steps and rolls them back, so the counts it
 prints are exact. Exits with code 1 if the ITIL configuration is still incomplete.
 
+Apps above catalog add their steps through ``apps.core.bootstrap`` (spec 7.3 rule 4).
 Mail templates (spec 14.3) are not loaded yet: their model does not exist.
 """
 
@@ -17,13 +18,15 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.catalog import selectors, services
+from apps.core.bootstrap import get_bootstrap_steps
 from apps.core.services import BootstrapResult, ensure_role_groups
 
 
 class Command(BaseCommand):
     help = (
         "Carga inicial: roles y permisos, calendarios y festivos, matriz de prioridad, "
-        "política de SLA, códigos de cierre y tarea de festivos. Solo crea lo que falta."
+        "política de SLA, códigos de cierre, tarea de festivos y entidad por identificar. "
+        "Solo crea lo que falta."
     )
 
     def add_arguments(self, parser: CommandParser) -> None:
@@ -57,6 +60,9 @@ class Command(BaseCommand):
             self._report("Metas de SLA", targets)
             self._report("Códigos de cierre", services.ensure_closure_codes())
             self._report("Tareas periódicas", services.ensure_holiday_task())
+            # Steps of higher-layer apps (spec 7.3 rule 4: catalog does not import them).
+            for label, step in get_bootstrap_steps():
+                self._report(str(label), step())
 
             problems = selectors.validate_itil_configuration()
             if dry_run:

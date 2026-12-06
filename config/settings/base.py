@@ -188,6 +188,31 @@ CLAMD_HOST: str = env("CLAMD_HOST")
 CLAMD_PORT: int = env.int("CLAMD_PORT")
 SENTRY_DSN: str = env("SENTRY_DSN", default="")
 
+# --- Client entities (CON-01, MAIL-04) -----------------------------------------------------
+# Public mailbox providers: their domains never identify an entity. Edit here to extend.
+PUBLIC_EMAIL_DOMAINS: frozenset[str] = frozenset(
+    {
+        "aol.com",
+        "gmail.com",
+        "gmx.com",
+        "googlemail.com",
+        "hotmail.com",
+        "hotmail.es",
+        "icloud.com",
+        "live.com",
+        "mail.com",
+        "me.com",
+        "msn.com",
+        "outlook.com",
+        "outlook.es",
+        "proton.me",
+        "protonmail.com",
+        "yahoo.com",
+        "yahoo.es",
+        "zoho.com",
+    }
+)
+
 # --- Logging (spec 12.4, RNF-12) ----------------------------------------------------------
 # JSON to stdout by default; LOG_FORMAT=text gives a readable format (dev.py defaults to it).
 LOG_FORMAT: str = env("LOG_FORMAT", default="json")
