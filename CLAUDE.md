@@ -68,3 +68,4 @@ views.py, urls.py, tasks.py, admin.py, tests/.
 - Mensajes de commit: `tipo(ID): descripción`, por ejemplo `feat(FND-03): custom user model`.
 - No hagas commits ni push: el desarrollador los hace después de verificar la tarea.
 - No ejecutes migrate en la base de desarrollo sin mostrarme antes la migración.
+- En la terminal de Claude code me aparezca la explicación en español
