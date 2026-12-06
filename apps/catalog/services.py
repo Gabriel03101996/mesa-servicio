@@ -7,9 +7,22 @@ import datetime
 import holidays
 from django.db import transaction
 from django.utils.translation import gettext as _
+from django_celery_beat.models import CrontabSchedule, PeriodicTask
 
-from apps.catalog.models import BusinessCalendar, Holiday
+from apps.catalog.models import (
+    BusinessCalendar,
+    ClosureCode,
+    ClosureUsage,
+    Holiday,
+    Impact,
+    Priority,
+    PriorityMatrix,
+    SLAPolicy,
+    SLATarget,
+    Urgency,
+)
 from apps.core.exceptions import BusinessRuleViolation
+from apps.core.services import BootstrapResult
 
 BUSINESS_CALENDAR_NAME = "Horario hábil"
 CALENDAR_24X7_NAME = "24x7"
@@ -61,3 +74,151 @@ def load_colombian_holidays(calendar: BusinessCalendar, year: int) -> int:
         )
         created += was_created
     return created
+
+
+# --- Initial load (bootstrap command, CFG-02; spec 14.3) -----------------------------------
+# Every function only creates what is missing: existing rows are never updated nor
+# reactivated, because an administrator may have adjusted them.
+
+# Spec 2.3.
+DEFAULT_PRIORITY_MATRIX: tuple[tuple[Impact, Urgency, Priority], ...] = (
+    (Impact.HIGH, Urgency.HIGH, Priority.P1),
+    (Impact.HIGH, Urgency.MEDIUM, Priority.P2),
+    (Impact.HIGH, Urgency.LOW, Priority.P3),
+    (Impact.MEDIUM, Urgency.HIGH, Priority.P2),
+    (Impact.MEDIUM, Urgency.MEDIUM, Priority.P3),
+    (Impact.MEDIUM, Urgency.LOW, Priority.P4),
+    (Impact.LOW, Urgency.HIGH, Priority.P3),
+    (Impact.LOW, Urgency.MEDIUM, Priority.P4),
+    (Impact.LOW, Urgency.LOW, Priority.P4),
+)
+
+DEFAULT_SLA_POLICY_NAME = "Política por defecto"
+# Spec 2.4: (priority, response minutes, resolution minutes, uses the 24x7 calendar).
+DEFAULT_SLA_TARGETS: tuple[tuple[Priority, int, int, bool], ...] = (
+    (Priority.P1, 30, 240, True),
+    (Priority.P2, 60, 480, False),
+    (Priority.P3, 240, 1440, False),
+    (Priority.P4, 480, 2400, False),
+)
+
+DEFAULT_CLOSURE_CODES: tuple[tuple[str, str, ClosureUsage], ...] = (
+    ("RESUELTO", "Resuelto", ClosureUsage.RESOLVE),
+    ("INSTRUCCIONES", "Instrucciones entregadas", ClosureUsage.RESOLVE),
+    ("SOLUCION_TEMPORAL", "Solución temporal", ClosureUsage.RESOLVE),
+    ("NO_REPRODUCIBLE", "No reproducible", ClosureUsage.RESOLVE),
+    ("DUPLICADO", "Duplicado", ClosureUsage.CANCEL),
+    ("IMPROCEDENTE", "Improcedente", ClosureUsage.CANCEL),
+)
+
+HOLIDAY_TASK_NAME = "Cargar festivos del año siguiente"
+HOLIDAY_TASK = "apps.catalog.tasks.load_holidays_next_year"
+# Spec 10.2: 1 December, 06:00 America/Bogota.
+HOLIDAY_TASK_CRONTAB = {
+    "minute": "0",
+    "hour": "6",
+    "day_of_month": "1",
+    "month_of_year": "12",
+    "day_of_week": "*",
+    "timezone": "America/Bogota",
+}
+
+
+def _count(result: BootstrapResult, created: bool) -> None:
+    if created:
+        result.created += 1
+    else:
+        result.existing += 1
+
+
+@transaction.atomic
+def ensure_calendars_and_holidays(
+    years: list[int],
+) -> tuple[BootstrapResult, BootstrapResult]:
+    """Default calendars, then Colombian holidays of ``years`` in "Horario hábil"."""
+    calendars = BootstrapResult()
+    names = (BUSINESS_CALENDAR_NAME, CALENDAR_24X7_NAME)
+    calendars.existing = BusinessCalendar.objects.filter(name__in=names).count()
+    business, _always = ensure_default_calendars()
+    calendars.created = len(names) - calendars.existing
+
+    holidays_result = BootstrapResult()
+    for year in years:
+        holidays_result.existing += Holiday.objects.filter(
+            calendar=business, date__year=year
+        ).count()
+        holidays_result.created += load_colombian_holidays(business, year)
+    return calendars, holidays_result
+
+
+@transaction.atomic
+def ensure_priority_matrix() -> BootstrapResult:
+    """The 9 cells of spec 2.3; an existing cell is left as it is, even if inactive."""
+    result = BootstrapResult()
+    for impact, urgency, priority in DEFAULT_PRIORITY_MATRIX:
+        _cell, created = PriorityMatrix.objects.get_or_create(
+            impact=impact, urgency=urgency, defaults={"priority": priority}
+        )
+        _count(result, created)
+    return result
+
+
+@transaction.atomic
+def ensure_default_sla_policy() -> tuple[BootstrapResult, BootstrapResult]:
+    """ "Política por defecto" with the targets of spec 2.4, unless another default exists."""
+    policies, targets = BootstrapResult(), BootstrapResult()
+    policy = SLAPolicy.objects.filter(name=DEFAULT_SLA_POLICY_NAME).first()
+    if policy is None:
+        other = SLAPolicy.objects.filter(is_default=True).first()
+        if other is not None:
+            state = _("activa") if other.is_active else _("inactiva")
+            policies.notes.append(
+                _(
+                    "Ya existe la política por defecto «%(name)s» (%(state)s); "
+                    "no se creó «%(default)s»."
+                )
+                % {"name": other.name, "state": state, "default": DEFAULT_SLA_POLICY_NAME}
+            )
+            return policies, targets
+        policy = SLAPolicy.objects.create(name=DEFAULT_SLA_POLICY_NAME, is_default=True)
+        policies.created = 1
+    else:
+        policies.existing = 1
+
+    business, always = ensure_default_calendars()
+    for priority, response, resolution, is_24x7 in DEFAULT_SLA_TARGETS:
+        _target, created = SLATarget.objects.get_or_create(
+            policy=policy,
+            priority=priority,
+            defaults={
+                "response_minutes": response,
+                "resolution_minutes": resolution,
+                "calendar": always if is_24x7 else business,
+            },
+        )
+        _count(targets, created)
+    return policies, targets
+
+
+@transaction.atomic
+def ensure_closure_codes() -> BootstrapResult:
+    result = BootstrapResult()
+    for code, name, usage in DEFAULT_CLOSURE_CODES:
+        _closure, created = ClosureCode.objects.get_or_create(
+            code=code, defaults={"name": name, "usage": usage}
+        )
+        _count(result, created)
+    return result
+
+
+@transaction.atomic
+def ensure_holiday_task() -> BootstrapResult:
+    """Beat entry that loads next year's holidays every 1 December (spec 10.2)."""
+    result = BootstrapResult()
+    if PeriodicTask.objects.filter(name=HOLIDAY_TASK_NAME).exists():
+        result.existing = 1
+        return result
+    crontab, _created = CrontabSchedule.objects.get_or_create(**HOLIDAY_TASK_CRONTAB)
+    PeriodicTask.objects.create(name=HOLIDAY_TASK_NAME, task=HOLIDAY_TASK, crontab=crontab)
+    result.created = 1
+    return result

@@ -45,12 +45,27 @@ una terminal de WSL (el código dentro del sistema de archivos de WSL, no en `/m
 | `redis` | redis:7 | volumen `redisdata` (AOF), healthcheck con `redis-cli ping` |
 | `clamav` | clamav/clamav:1.4 | volumen `clamdata` para las firmas; la primera vez tarda unos minutos en descargarlas |
 
-> **Migraciones:** todavía no ejecutes `migrate`. El modelo de usuario personalizado se crea
-> en T09 y migrar antes dejaría la base en un estado que obliga a recrearla.
+### Carga inicial
+
+Después de aplicar las migraciones, ejecuta `bootstrap`:
+
+```bash
+docker compose run --rm web python manage.py migrate
+docker compose run --rm web python manage.py bootstrap
+```
+
+`bootstrap` crea los cinco roles con sus permisos, los calendarios y los festivos de Colombia
+del año actual y el siguiente, la matriz de prioridad, la «Política por defecto» con sus metas
+de SLA, los códigos de cierre y la tarea periódica de festivos. Es idempotente: solo crea lo
+que falta y no modifica lo que el Administrador haya ajustado, así que se puede repetir
+después de cada despliegue. `--dry-run` muestra lo que crearía sin guardar nada. Termina con
+código 1 si la configuración ITIL queda incompleta; `check_itil` hace solo esa revisión.
 
 ### Comandos útiles
 
 ```bash
+docker compose run --rm web python manage.py bootstrap   # carga inicial (idempotente)
+docker compose run --rm web python manage.py check_itil  # revisa la configuración ITIL
 docker compose run --rm web pytest        # pruebas (PostgreSQL real)
 docker compose run --rm web ruff check .  # lint
 docker compose run --rm web ruff format --check .

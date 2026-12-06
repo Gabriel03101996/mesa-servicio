@@ -33,6 +33,45 @@ class Role(models.TextChoices):
     CONSULTA = "Consulta", _("Consulta")
 
 
+# --- Role -> Django model permissions (spec 3; loaded by the bootstrap command, CFG-02) -----
+# The single source of truth for the admin permissions of each role group. Keys are
+# "app_label.model" strings so that core imports no other app (7.3 rule 4). No role gets
+# "delete": business records are deactivated (change), never deleted (spec 3, RNF-08).
+# Extend this table when a task adds models; re-running bootstrap adds the new permissions.
+_ITIL_MODELS = (
+    "catalog.service",
+    "catalog.category",
+    "catalog.prioritymatrix",
+    "catalog.slapolicy",
+    "catalog.slatarget",
+    "catalog.closurecode",
+    "catalog.businesscalendar",
+    "catalog.holiday",
+)
+_FULL = ("add", "change", "view")
+_READ_EDIT = ("change", "view")
+_READ = ("view",)
+
+ROLE_MODEL_PERMISSIONS: dict[Role, dict[str, tuple[str, ...]]] = {
+    Role.ADMINISTRADOR: {
+        "accounts.user": _FULL,  # USR: C L E D (D = deactivate, a change)
+        **dict.fromkeys(_ITIL_MODELS, _FULL),  # Configuración ITIL: C L E D
+        "core.auditevent": _READ,  # Bitácora: L X (insert-only)
+        "auth.group": _READ,  # roles are fixed; assigned from the user form
+        "django_celery_beat.periodictask": _READ,
+        "django_celery_beat.crontabschedule": _READ,
+    },
+    Role.COORDINADOR: {
+        "accounts.user": _READ,  # USR: L
+        **dict.fromkeys(_ITIL_MODELS, _READ_EDIT),  # Configuración ITIL: L E
+        "core.auditevent": _READ,  # Bitácora: L
+    },
+    Role.AGENTE: {},  # no admin access
+    Role.SOLICITANTE: {},
+    Role.CONSULTA: {},
+}
+
+
 def is_active_user(user: UserLike) -> bool:
     """True for an authenticated, active user (anonymous and inactive users are not)."""
     return (

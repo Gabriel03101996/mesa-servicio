@@ -144,6 +144,6 @@ class SLATargetAdmin(NoDeleteMixin, AuthorshipMixin, SimpleHistoryAdmin):
 
 @admin.register(ClosureCode)
 class ClosureCodeAdmin(NoDeleteMixin, AuthorshipMixin, SimpleHistoryAdmin):
-    list_display = ("code", "name", "applies_to", "is_active")
-    list_filter = ("applies_to", "is_active")
+    list_display = ("code", "name", "usage", "applies_to", "is_active")
+    list_filter = ("usage", "applies_to", "is_active")
     search_fields = ("code", "name")

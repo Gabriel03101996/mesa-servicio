@@ -160,6 +160,13 @@ class ClosureScope(models.TextChoices):
     BOTH = "both", _("Ambos")
 
 
+class ClosureUsage(models.TextChoices):
+    """When a closure code is used: resolving or cancelling a ticket (spec 2.5)."""
+
+    RESOLVE = "resolve", _("Al resolver")
+    CANCEL = "cancel", _("Al cancelar")
+
+
 # --- ITIL configuration (spec 2.2-2.4, 8.2) ------------------------------------------------
 class Service(BaseModel):
     """First level of the categorization (spec 2.2)."""
@@ -409,12 +416,15 @@ class SLATarget(BaseModel):
 
 
 class ClosureCode(BaseModel):
-    """Code required to resolve a ticket (spec 2.5)."""
+    """Code required to resolve or cancel a ticket (spec 2.5)."""
 
     code = models.CharField(_("código"), max_length=30)
     name = models.CharField(_("nombre"), max_length=150)
     applies_to = models.CharField(
         _("aplica a"), max_length=20, choices=ClosureScope.choices, default=ClosureScope.BOTH
+    )
+    usage = models.CharField(
+        _("uso"), max_length=10, choices=ClosureUsage.choices, default=ClosureUsage.RESOLVE
     )
     is_active = models.BooleanField(_("activo"), default=True)
 
@@ -429,6 +439,10 @@ class ClosureCode(BaseModel):
             models.CheckConstraint(
                 condition=Q(applies_to__in=ClosureScope.values),
                 name="catalog_closurecode_applies_to_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(usage__in=ClosureUsage.values),
+                name="catalog_closurecode_usage_valid",
             ),
         ]
 

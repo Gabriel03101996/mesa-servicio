@@ -6,7 +6,7 @@ from django.utils import timezone
 from apps.catalog import services
 
 
-# Not scheduled here: the bootstrap command creates the beat entry (1 December, CFG-02).
+# Scheduled by the bootstrap command (services.ensure_holiday_task, 1 December).
 @shared_task(name="apps.catalog.tasks.load_holidays_next_year")
 def load_holidays_next_year() -> int:
     """Load next year's Colombian holidays into "Horario hábil" for review. Idempotent."""
