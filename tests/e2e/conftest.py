@@ -15,7 +15,6 @@ from typing import Any
 
 import pytest
 from django.conf import settings
-from django.contrib.auth.models import Group
 from django.test import Client
 from playwright.sync_api import Page
 from pytest_django.live_server_helper import LiveServer
@@ -34,23 +33,30 @@ PASSWORD = "e2e-Pass-12345"
 
 @pytest.fixture
 def make_role_user(transactional_db: None) -> Callable[..., Any]:
-    """Create an active user in the group of ``role`` (or with no role when None)."""
+    """Create an active user with ``role`` (None: a superuser, the only user without role).
+
+    A Solicitante gets an entity (accounts_user_requester_entity_ck).
+    """
     from django.contrib.auth import get_user_model
+
+    from apps.contracts.tests.factories import EntityFactory
 
     counter = {"n": 0}
 
     def _make(role: Role | None, **extra: Any) -> Any:
         counter["n"] += 1
         name = role.value if role else "Sin rol"
-        user = get_user_model().objects.create_user(
+        if role == Role.SOLICITANTE:
+            extra.setdefault("entity", EntityFactory.create())
+        if role is None:
+            extra.setdefault("is_superuser", True)
+        return get_user_model().objects.create_user(
             email=f"e2e{counter['n']}@example.test",
             password=PASSWORD,
             full_name=f"{name} Prueba",
+            role=role.value if role else "",
             **extra,
         )
-        if role is not None:
-            user.groups.add(Group.objects.get_or_create(name=role.value)[0])
-        return user
 
     return _make
 

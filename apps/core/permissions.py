@@ -19,12 +19,15 @@ from django.utils.translation import gettext_lazy as _
 type UserLike = Any  # AbstractBaseUser | AnonymousUser; core must not import accounts
 type Rule = Callable[[Any, Any], bool]
 
-_ROLE_CACHE_ATTR = "_role_names_cache"
 _RULES: dict[str, Rule] = {}
 
 
 class Role(models.TextChoices):
-    """The five fixed roles (spec 3). Values are the Django group names."""
+    """The five fixed roles (spec 3), stored in ``User.role``.
+
+    Values are also the names of the Django groups that carry each role's admin permissions;
+    ``apps.accounts.services.assign_role`` keeps the user's group in step with the role.
+    """
 
     ADMINISTRADOR = "Administrador", _("Administrador")
     COORDINADOR = "Coordinador", _("Coordinador")
@@ -88,19 +91,14 @@ def is_active_superuser(user: UserLike) -> bool:
 
 
 def has_role(user: UserLike, *roles: str) -> bool:
-    """True if ``user`` belongs to any of ``roles`` (group membership).
+    """True if the role of ``user`` (``user.role``) is any of ``roles``.
 
-    Group names are read once and cached on the user instance, so a request (one
-    ``request.user`` object) hits the database a single time. The cache does not see
-    group changes made later in the same request.
+    Reads the field already loaded on the user: no database query.
     """
     if not roles or not is_active_user(user):
         return False
-    names: frozenset[str] | None = getattr(user, _ROLE_CACHE_ATTR, None)
-    if names is None:
-        names = frozenset(user.groups.values_list("name", flat=True))
-        setattr(user, _ROLE_CACHE_ATTR, names)
-    return any(str(role) in names for role in roles)
+    role = getattr(user, "role", "")
+    return bool(role) and role in {str(r) for r in roles}
 
 
 def register_rule(action: str, func: Rule) -> None:

@@ -7,19 +7,22 @@ from django.db import IntegrityError, transaction
 
 from apps.accounts.forms import UserCreationForm
 from apps.accounts.models import User
+from apps.core.permissions import Role
 
 pytestmark = pytest.mark.django_db
 
 
 def test_fnd03_duplicate_email_with_different_case_is_rejected() -> None:
-    User.objects.create_user("Ana@Example.co", "pass-12345-xyz", full_name="Ana")
-    with pytest.raises(IntegrityError), transaction.atomic():
+    User.objects.create_user("Ana@Example.co", "pass-12345-xyz", full_name="Ana", role=Role.AGENTE)
+    with pytest.raises(IntegrityError, match="email"), transaction.atomic():
         # Bypass the manager's normalization: the database itself must reject it.
-        User.objects.bulk_create([User(email="ANA@example.CO", full_name="Otra")])
+        User.objects.bulk_create([User(email="ANA@example.CO", full_name="Otra", role=Role.AGENTE)])
 
 
 def test_fnd03_create_user_normalizes_email_to_lowercase() -> None:
-    user = User.objects.create_user("  Ana.Perez@Example.CO ", "pass-12345-xyz", full_name="Ana")
+    user = User.objects.create_user(
+        "  Ana.Perez@Example.CO ", "pass-12345-xyz", full_name="Ana", role=Role.AGENTE
+    )
     assert user.email == "ana.perez@example.co"
     assert not user.is_staff
     assert not user.is_superuser
@@ -40,7 +43,7 @@ def test_fnd03_create_user_without_email_fails(email: str | None) -> None:
 
 
 def test_fnd03_creation_form_rejects_duplicate_email_ignoring_case() -> None:
-    User.objects.create_user("ana@example.co", "pass-12345-xyz", full_name="Ana")
+    User.objects.create_user("ana@example.co", "pass-12345-xyz", full_name="Ana", role=Role.AGENTE)
     form = UserCreationForm(
         data={
             "email": "ANA@example.co",

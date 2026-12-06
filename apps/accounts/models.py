@@ -1,4 +1,8 @@
-"""Custom user model: the email is the login identifier (spec 8.1, 8.2, USR-01)."""
+"""Custom user model: the email is the login identifier (spec 8.1, 8.2, USR-01).
+
+The single role of spec 3 lives in ``User.role``; it is changed only through
+``apps.accounts.services.assign_role`` (USR-02), which also keeps the role group in step.
+"""
 
 from __future__ import annotations
 
@@ -6,9 +10,12 @@ from typing import Any, ClassVar
 
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import models
+from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+
+from apps.core.permissions import Role
 
 
 class UserManager(BaseUserManager["User"]):
@@ -53,6 +60,27 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_active = models.BooleanField(_("activo"), default=True)
     is_staff = models.BooleanField(_("acceso al administrador"), default=False)
     date_joined = models.DateTimeField(_("fecha de registro"), default=timezone.now)
+    phone = models.CharField(_("teléfono"), max_length=30, blank=True)
+    # Empty only for superusers (role_required_ck). Changed only through assign_role.
+    role = models.CharField(_("rol"), max_length=20, choices=Role.choices, blank=True, default="")
+    entity = models.ForeignKey(
+        "contracts.Entity",
+        verbose_name=_("entidad"),
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="users",
+        help_text=_("Entidad del Solicitante."),
+    )
+    # At least one active entity for Consulta, empty for every other role: a M2M cannot be
+    # checked by the database, so assign_role enforces it (spec 8.2).
+    consult_entities = models.ManyToManyField(
+        "contracts.Entity",
+        verbose_name=_("entidades de consulta"),
+        blank=True,
+        related_name="consult_users",
+        help_text=_("Entidades que puede consultar un usuario con rol Consulta."),
+    )
 
     objects = UserManager()
 
@@ -64,6 +92,26 @@ class User(AbstractBaseUser, PermissionsMixin):
         verbose_name_plural = _("usuarios")
         constraints: ClassVar[list[models.BaseConstraint]] = [
             models.UniqueConstraint(Lower("email"), name="accounts_user_email_ci_unique"),
+            models.CheckConstraint(
+                condition=Q(role__in=["", *Role.values]),
+                name="accounts_user_role_valid_ck",
+                violation_error_message=_("El rol no es válido."),
+            ),
+            models.CheckConstraint(
+                condition=Q(is_superuser=True) | ~Q(role=""),
+                name="accounts_user_role_required_ck",
+                violation_error_message=_("El usuario debe tener un rol."),
+            ),
+            models.CheckConstraint(
+                condition=~Q(role=Role.SOLICITANTE) | Q(entity__isnull=False),
+                name="accounts_user_requester_entity_ck",
+                violation_error_message=_("Un Solicitante debe tener entidad."),
+            ),
+            models.CheckConstraint(
+                condition=Q(role=Role.SOLICITANTE) | Q(entity__isnull=True),
+                name="accounts_user_entity_only_requester_ck",
+                violation_error_message=_("Solo un Solicitante puede tener entidad."),
+            ),
         ]
 
     def __str__(self) -> str:

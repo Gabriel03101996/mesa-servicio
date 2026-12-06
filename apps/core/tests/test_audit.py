@@ -11,13 +11,16 @@ from django.test import RequestFactory
 from apps.accounts.models import User
 from apps.core.audit import record_event
 from apps.core.models import AuditAction, AuditEvent
+from apps.core.permissions import Role
 
 pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
 def user() -> User:
-    return User.objects.create_user("admin@example.com", "pw-12345-xyz", full_name="Admin")
+    return User.objects.create_user(
+        "admin@example.com", "pw-12345-xyz", full_name="Admin", role=Role.ADMINISTRADOR
+    )
 
 
 @pytest.fixture

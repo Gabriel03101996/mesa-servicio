@@ -427,7 +427,7 @@ Treinta y seis modelos repartidos en las once apps. Todos heredan de un modelo b
 
 | App | Modelo | Campos clave | Restricciones e índices |
 | --- | --- | --- | --- |
-| accounts | User | email, full\_name, role, entity (FK, opcional), phone, is\_active | email único en minúsculas; CHECK: Solicitante y Consulta exigen entidad |
+| accounts | User | email, full\_name, role, entity (FK, opcional), consult\_entities (M2M a Entity), phone, is\_active | email único en minúsculas; role vacío solo para superusuarios; CHECK: Solicitante exige entity y ningún otro rol tiene entity; Consulta usa consult\_entities (al menos una entidad activa, validado en el servicio porque una M2M no admite CHECK) |
 | accounts | Contact | email, name, entity (FK), user (FK, opcional) | email único; todo solicitante de un ticket es un Contact |
 | catalog | Service | name, description, is\_active | name único |
 | catalog | Category | service, parent (FK a sí misma), name, level 1-2, default\_ticket\_type, default\_priority | único (service, parent, name); una subcategoría no tiene hijos; el grupo por defecto de cada subcategoría vive en staff.CategoryRouting (regla de dependencias, 7.3) |

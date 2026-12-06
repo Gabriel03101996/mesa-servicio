@@ -7,7 +7,8 @@ from html.parser import HTMLParser
 from typing import Any
 
 import pytest
-from django.contrib.auth.models import AnonymousUser, Group
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
@@ -43,14 +44,19 @@ CASES: list[tuple[str, list[str], bool]] = [
 ]
 
 
+# A user without a role can no longer be saved unless superuser
+# (accounts_user_role_required_ck), so that case is an unsaved instance: it cannot log in.
+RENDERED_CASES = [case for case in CASES if case[0] != "sin-rol"]
+
+
 @pytest.fixture
-def user_for(make_user: Callable[..., Any], role_groups: dict[str, Group]) -> Callable[[str], Any]:
+def user_for(make_user: Callable[..., Any]) -> Callable[[str], Any]:
     def _user(case: str) -> Any:
         if case == "superusuario":
             return make_user(is_superuser=True)
         if case == "sin-rol":
-            return make_user()
-        return make_user(groups=(role_groups[case],))
+            return get_user_model()(email="sin-rol@example.com", role="", is_active=True)
+        return make_user(role=case)
 
     return _user
 
@@ -97,7 +103,7 @@ def test_fnd06_visible_items_by_role(
     assert navigation.can_create_ticket(user) is new_ticket
 
 
-@pytest.mark.parametrize(("case", "expected", "new_ticket"), CASES)
+@pytest.mark.parametrize(("case", "expected", "new_ticket"), RENDERED_CASES)
 def test_fnd06_rendered_menu_by_role(
     client: Client,
     user_for: Callable[[str], Any],
@@ -126,12 +132,12 @@ def test_fnd06_inactive_user_gets_no_menu(user_for: Callable[[str], Any], case: 
     assert navigation.can_create_ticket(user) is False
 
 
-def test_fnd06_menu_reads_the_user_groups_once_per_request(
+def test_fnd06_usr02_menu_does_not_query_the_user_groups(
     client: Client, user_for: Callable[[str], Any]
 ) -> None:
-    """has_role caches the group names on request.user: sidebar and top bar share one query."""
+    """has_role reads User.role: building the menu runs no query on the groups."""
     client.force_login(user_for("Agente"))
     with CaptureQueriesContext(connection) as queries:
         client.get("/")
     group_queries = [q for q in queries.captured_queries if "auth_group" in q["sql"]]
-    assert len(group_queries) == 1
+    assert group_queries == []

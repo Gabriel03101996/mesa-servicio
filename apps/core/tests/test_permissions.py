@@ -42,14 +42,20 @@ def test_fnd04_superuser_allowed(make_user: Any) -> None:
     assert can(make_user(is_superuser=True, is_active=False), "tickets.view") is False
 
 
-def test_fnd04_has_role_with_and_without_group(make_user: Any, role_groups: Any) -> None:
-    agent = make_user(groups=(role_groups[Role.AGENTE],))
+def test_fnd04_usr02_has_role_with_and_without_the_role(make_user: Any) -> None:
+    from django.contrib.auth import get_user_model
+
+    agent = make_user(role=Role.AGENTE)
     assert has_role(agent, Role.AGENTE) is True
     assert has_role(agent, Role.COORDINADOR, Role.AGENTE) is True
     assert has_role(agent, Role.ADMINISTRADOR) is False
-    assert has_role(make_user(), Role.AGENTE) is False
+    assert has_role(make_user(role=Role.CONSULTA), Role.AGENTE) is False
+    # Without a role: a superuser (the only saved case) and an unsaved instance.
+    assert has_role(make_user(is_superuser=True), Role.AGENTE) is False
+    assert has_role(get_user_model()(email="x@example.com", role=""), *Role) is False
     assert has_role(agent) is False
     assert has_role(AnonymousUser(), Role.AGENTE) is False
+    assert has_role(make_user(role=Role.AGENTE, is_active=False), Role.AGENTE) is False
 
 
 def test_fnd04_object_rule_example(make_user: Any) -> None:
@@ -119,13 +125,13 @@ def test_fnd04_mixin_requires_action() -> None:
         Demo.as_view()(_request(AnonymousUser()))
 
 
-def test_fnd04_has_role_queries_once(
+def test_fnd04_usr02_has_role_reads_role_without_queries(
     make_user: Any, role_groups: Any, django_assert_num_queries: Any
 ) -> None:
-    user = make_user(groups=(role_groups[Role.AGENTE],))
-    user = type(user).objects.get(pk=user.pk)  # fresh instance, no cache
-    with django_assert_num_queries(1):
-        has_role(user, Role.AGENTE)
+    """has_role reads User.role: no query, and the groups are not consulted."""
+    user = make_user(role=Role.AGENTE)
+    user.groups.add(role_groups[Role.ADMINISTRADOR])  # a stray group does not grant the role
+    user = type(user).objects.get(pk=user.pk)  # fresh instance
     with django_assert_num_queries(0):
-        has_role(user, Role.AGENTE)
-        has_role(user, Role.ADMINISTRADOR, Role.CONSULTA)
+        assert has_role(user, Role.AGENTE) is True
+        assert has_role(user, Role.ADMINISTRADOR, Role.CONSULTA) is False
