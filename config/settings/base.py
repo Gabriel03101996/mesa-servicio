@@ -198,9 +198,7 @@ LOGGING = {
     },
     "formatters": {
         "json": {"()": "apps.core.logging.ContextJsonFormatter"},
-        "text": {
-            "format": "%(asctime)s %(levelname)s %(name)s [%(request_id)s] %(message)s",
-        },
+        "text": {"()": "apps.core.logging.ContextTextFormatter"},
     },
     "handlers": {
         "stdout": {

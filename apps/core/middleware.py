@@ -43,6 +43,8 @@ class RequestIdMiddleware:
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         request_id = clean_request_id(request.headers.get(REQUEST_ID_HEADER)) or new_request_id()
+        # Also on the request: django.request logs 4xx after this middleware has reset the context.
+        request.request_id = request_id  # type: ignore[attr-defined]
         ctx = LogContext(request_id=request_id, path=request.path)
         token = set_context(ctx)
         started = time.perf_counter()
@@ -57,6 +59,7 @@ class RequestIdMiddleware:
             request_logger.info(
                 "request",
                 extra={
+                    "method": request.method,
                     "status": status,
                     "duration_ms": round((time.perf_counter() - started) * 1000, 2),
                 },

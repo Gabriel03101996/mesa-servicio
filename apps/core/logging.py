@@ -5,6 +5,8 @@
 * ``MaskingFilter`` hides emails, identity documents and credentials in messages; support
   tickets (``SD-AAAA-NNNNNN``) are deliberately left alone.
 * ``ContextJsonFormatter`` emits the fixed field set of spec 12.4 as JSON.
+* ``ContextTextFormatter`` is the readable variant (``LOG_FORMAT=text``); the per-request line
+  shows the same fields: ``GET /path 200 12ms user=7``.
 """
 
 from __future__ import annotations
@@ -64,12 +66,18 @@ def reset_context(token: Token[LogContext | None]) -> None:
 
 # --- Filters -------------------------------------------------------------------------------
 class RequestContextFilter(logging.Filter):
-    """Copy the context onto the record unless the caller passed the value via ``extra``."""
+    """Copy the context onto the record unless the caller passed the value via ``extra``.
+
+    Records that carry the request (``django.request`` passes ``extra={"request": ...}``) take
+    the request id from it: Django logs 4xx responses after ``RequestIdMiddleware`` returned
+    and reset the context.
+    """
 
     def filter(self, record: logging.LogRecord) -> bool:
         ctx = _context.get()
         if not hasattr(record, "request_id"):
-            record.request_id = ctx.request_id if ctx else None
+            from_request = getattr(getattr(record, "request", None), "request_id", None)
+            record.request_id = from_request or (ctx.request_id if ctx else None)
         if not hasattr(record, "user_id"):
             record.user_id = ctx.user_id if ctx else None
         if not hasattr(record, "path"):
@@ -164,3 +172,32 @@ class ContextJsonFormatter(JsonFormatter):
         log_data.clear()
         log_data.update(ordered)
         log_data.update(rest)
+
+
+TEXT_FORMAT = "%(asctime)s %(levelname)s %(name)s [%(request_id)s] %(message)s"
+
+
+class ContextTextFormatter(logging.Formatter):
+    """Readable lines; the request line (it carries ``method`` and ``status``) shows its fields."""
+
+    def __init__(self, fmt: str | None = None, *args: Any, **kwargs: Any) -> None:
+        super().__init__(fmt or TEXT_FORMAT, *args, **kwargs)
+
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        if not (hasattr(record, "method") and hasattr(record, "status")):
+            return super().formatMessage(record)
+        duration = getattr(record, "duration_ms", None)
+        user_id = getattr(record, "user_id", None)
+        summary = " ".join(
+            [
+                str(record.method),
+                str(getattr(record, "path", None) or "-"),
+                str(record.status if record.status is not None else "-"),
+                f"{duration:.0f}ms" if duration is not None else "-",
+                f"user={user_id if user_id is not None else '-'}",
+            ]
+        )
+        # A copy, so other handlers of the same record still see the original message.
+        copy = logging.makeLogRecord(record.__dict__)
+        copy.message = summary
+        return super().formatMessage(copy)

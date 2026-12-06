@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import logging
+import logging.config
+import re
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -36,7 +38,11 @@ def _log_view(request: HttpRequest) -> HttpResponse:
     return HttpResponse("ok")
 
 
-urlpatterns = [path("ping/", _log_view)]
+def _failing_view(request: HttpRequest) -> HttpResponse:
+    raise RuntimeError("boom")
+
+
+urlpatterns = [path("ping/", _log_view), path("boom/", _failing_view)]
 
 
 SEEN: list[str | None] = []  # the worker runs in a thread of this process
@@ -141,6 +147,36 @@ def test_fnd04_request_line_carries_the_authenticated_user_id(
     client.get("/ping/")
     assert _by_logger(lines, "apps.request")["user_id"] == user.pk
     assert _by_logger(lines, "tests.view")["user_id"] == user.pk
+
+
+@pytest.mark.django_db
+def test_fnd04_django_request_404_line_has_the_response_request_id(
+    client: Client, lines: Lines
+) -> None:
+    """django.request logs 4xx after the middleware reset the context."""
+    response = client.get("/missing/")
+    assert response.status_code == 404
+    line = _by_logger(lines, "django.request")
+    assert line["level"] == "WARNING"
+    assert line["request_id"] == response["X-Request-ID"]
+
+
+@pytest.mark.django_db
+def test_fnd04_django_request_500_line_has_the_response_request_id(
+    settings: Any, lines: Lines
+) -> None:
+    settings.ROOT_URLCONF = __name__
+    response = Client(raise_request_exception=False).get("/boom/")
+    assert response.status_code == 500
+    line = _by_logger(lines, "django.request")
+    assert line["level"] == "ERROR"
+    assert line["request_id"] == response["X-Request-ID"]
+
+
+def test_fnd04_filter_prefers_the_request_attached_to_the_record() -> None:
+    record = logging.makeLogRecord({"request": type("R", (), {"request_id": "from-request"})()})
+    RequestContextFilter().filter(record)
+    assert getattr(record, "request_id", None) == "from-request"
 
 
 # --- Celery ----------------------------------------------------------------------------------
@@ -273,6 +309,36 @@ def test_fnd04_json_line_has_the_required_fields(lines: Lines) -> None:
     assert line["level"] == "WARNING"
     assert line["request_id"] is None
     assert line["timestamp"].endswith("+00:00")
+
+
+@pytest.mark.django_db
+def test_fnd04_text_request_line_has_path_status_and_duration(
+    client: Client, settings: Any, make_user: Callable[..., Any]
+) -> None:
+    """LOG_FORMAT=text: the request line shows the same fields as the JSON one."""
+    # The formatter is built from settings.LOGGING, so the test also covers the wiring.
+    config = dict(settings.LOGGING["formatters"]["text"])
+    formatter = logging.config.DictConfigurator({}).configure_custom(config)
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.addFilter(RequestContextFilter())
+    handler.addFilter(MaskingFilter())
+    handler.setFormatter(formatter)
+    request_logger = logging.getLogger("apps.request")
+    old_level = request_logger.level
+    request_logger.addHandler(handler)
+    request_logger.setLevel(logging.INFO)
+    user = make_user()
+    client.force_login(user)
+    try:
+        rid = client.get("/ping/")["X-Request-ID"]
+    finally:
+        request_logger.removeHandler(handler)
+        request_logger.setLevel(old_level)
+    line = stream.getvalue().strip()
+    assert re.search(
+        rf" INFO apps\.request \[{rid}\] GET /ping/ 200 \d+ms user={user.pk}$", line
+    ), line
 
 
 @pytest.mark.parametrize(
