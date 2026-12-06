@@ -1,4 +1,4 @@
-"""Catalog models: business calendars and holidays (spec 2.4, 8.2)."""
+"""Catalog models: ITIL configuration, business calendars and holidays (spec 2.1-2.4, 8.2)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ from typing import Any, ClassVar
 
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import F, Q
 from django.utils.translation import gettext_lazy as _
+from simple_history.models import HistoricalRecords
 
 from apps.core.models import BaseModel
 
@@ -84,6 +86,8 @@ class BusinessCalendar(BaseModel):
         help_text=_('Por día: {"mon": [["07:00", "17:00"]]}. Se ignora si es 24x7.'),
     )
 
+    history = HistoricalRecords()
+
     class Meta:
         verbose_name = _("calendario hábil")
         verbose_name_plural = _("calendarios hábiles")
@@ -108,6 +112,8 @@ class Holiday(BaseModel):
     date = models.DateField(_("fecha"))
     name = models.CharField(_("nombre"), max_length=150)
 
+    history = HistoricalRecords()
+
     class Meta:
         verbose_name = _("festivo")
         verbose_name_plural = _("festivos")
@@ -120,3 +126,310 @@ class Holiday(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.date:%Y-%m-%d} {self.name}"
+
+
+# --- ITIL choices (spec 2.1, 2.3) ----------------------------------------------------------
+class Impact(models.TextChoices):
+    HIGH = "high", _("Alto")
+    MEDIUM = "medium", _("Medio")
+    LOW = "low", _("Bajo")
+
+
+class Urgency(models.TextChoices):
+    HIGH = "high", _("Alta")
+    MEDIUM = "medium", _("Media")
+    LOW = "low", _("Baja")
+
+
+class Priority(models.TextChoices):
+    P1 = "P1", _("P1 Crítica")
+    P2 = "P2", _("P2 Alta")
+    P3 = "P3", _("P3 Media")
+    P4 = "P4", _("P4 Baja")
+
+
+class TicketType(models.TextChoices):
+    INCIDENT = "incident", _("Incidente")
+    SERVICE_REQUEST = "service_request", _("Solicitud de servicio")
+
+
+class ClosureScope(models.TextChoices):
+    INCIDENT = "incident", _("Incidente")
+    SERVICE_REQUEST = "service_request", _("Solicitud de servicio")
+    BOTH = "both", _("Ambos")
+
+
+# --- ITIL configuration (spec 2.2-2.4, 8.2) ------------------------------------------------
+class Service(BaseModel):
+    """First level of the categorization (spec 2.2)."""
+
+    name = models.CharField(_("nombre"), max_length=150)
+    description = models.TextField(_("descripción"), blank=True)
+    is_active = models.BooleanField(_("activo"), default=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        verbose_name = _("servicio")
+        verbose_name_plural = _("servicios")
+        ordering = ("name",)
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=["name"], name="catalog_service_name_uniq"),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Category(BaseModel):
+    """Category (level 1, no parent) or subcategory (level 2) of a service (spec 2.2).
+
+    A subcategory cannot have children. The database enforces it with the trigger of
+    migration 0003; ``clean`` gives the same rules a readable message.
+    """
+
+    LEVEL_CATEGORY = 1
+    LEVEL_SUBCATEGORY = 2
+
+    service = models.ForeignKey(
+        Service, verbose_name=_("servicio"), on_delete=models.PROTECT, related_name="categories"
+    )
+    parent = models.ForeignKey(
+        "self",
+        verbose_name=_("categoría padre"),
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="children",
+    )
+    name = models.CharField(_("nombre"), max_length=150)
+    level = models.PositiveSmallIntegerField(_("nivel"), default=LEVEL_CATEGORY, editable=False)
+    default_ticket_type = models.CharField(
+        _("tipo de ticket sugerido"), max_length=20, choices=TicketType.choices, blank=True
+    )
+    default_priority = models.CharField(
+        _("prioridad por defecto"), max_length=2, choices=Priority.choices, blank=True
+    )
+    is_active = models.BooleanField(_("activa"), default=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        verbose_name = _("categoría")
+        verbose_name_plural = _("categorías")
+        ordering = ("service__name", "level", "name")
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            # NULLS NOT DISTINCT: two level-1 categories of a service cannot share a name.
+            models.UniqueConstraint(
+                fields=["service", "parent", "name"],
+                name="catalog_category_service_parent_name_uniq",
+                nulls_distinct=False,
+            ),
+            models.CheckConstraint(
+                condition=(Q(parent__isnull=True) & Q(level=1))
+                | (Q(parent__isnull=False) & Q(level=2)),
+                name="catalog_category_level_matches_parent",
+            ),
+            models.CheckConstraint(
+                condition=Q(parent__isnull=True) | ~Q(parent=F("id")),
+                name="catalog_category_not_own_parent",
+            ),
+            models.CheckConstraint(
+                condition=Q(default_ticket_type="") | Q(default_ticket_type__in=TicketType.values),
+                name="catalog_category_default_ticket_type_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(default_priority="") | Q(default_priority__in=Priority.values),
+                name="catalog_category_default_priority_valid",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        parent = self.parent
+        if parent is not None:
+            return f"{self.service} / {parent.name} / {self.name}"
+        return f"{self.service} / {self.name}"
+
+    def clean(self) -> None:
+        super().clean()
+        if (
+            self.pk is not None
+            and self.service_id is not None
+            and self.children.exclude(service_id=self.service_id).exists()
+        ):
+            raise ValidationError(
+                {
+                    "service": ValidationError(
+                        _("Una categoría con subcategorías no puede cambiar de servicio."),
+                        code="category_with_children_service",
+                    )
+                }
+            )
+        parent = self.parent
+        if parent is None:
+            return
+        if parent.parent_id is not None:
+            raise ValidationError(
+                {
+                    "parent": ValidationError(
+                        _("Una subcategoría no puede tener subcategorías."),
+                        code="subcategory_with_children",
+                    )
+                }
+            )
+        if self.service_id is not None and parent.service_id != self.service_id:
+            raise ValidationError(
+                {
+                    "parent": ValidationError(
+                        _("La categoría padre debe pertenecer al mismo servicio."),
+                        code="parent_other_service",
+                    )
+                }
+            )
+        if self.pk is not None and self.children.exists():
+            raise ValidationError(
+                {
+                    "parent": ValidationError(
+                        _("Una categoría con subcategorías no puede volverse subcategoría."),
+                        code="category_with_children",
+                    )
+                }
+            )
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        self.level = self.LEVEL_CATEGORY if self.parent_id is None else self.LEVEL_SUBCATEGORY
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and "parent" in update_fields:
+            kwargs["update_fields"] = {*update_fields, "level"}
+        super().save(*args, **kwargs)
+
+
+class PriorityMatrix(BaseModel):
+    """One cell of the impact x urgency matrix (spec 2.3)."""
+
+    impact = models.CharField(_("impacto"), max_length=10, choices=Impact.choices)
+    urgency = models.CharField(_("urgencia"), max_length=10, choices=Urgency.choices)
+    priority = models.CharField(_("prioridad"), max_length=2, choices=Priority.choices)
+    is_active = models.BooleanField(_("activa"), default=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        verbose_name = _("celda de la matriz de prioridad")
+        verbose_name_plural = _("matriz de prioridad")
+        ordering = ("impact", "urgency")
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["impact", "urgency"], name="catalog_prioritymatrix_impact_urgency_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(impact__in=Impact.values)
+                & Q(urgency__in=Urgency.values)
+                & Q(priority__in=Priority.values),
+                name="catalog_prioritymatrix_values_valid",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_impact_display()} / {self.get_urgency_display()}: {self.priority}"
+
+
+class SLAPolicy(BaseModel):
+    """Set of SLA targets; contracts point to theirs with Contract.sla_policy (spec 7.3)."""
+
+    name = models.CharField(_("nombre"), max_length=150)
+    is_default = models.BooleanField(_("por defecto"), default=False)
+    is_active = models.BooleanField(_("activa"), default=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        verbose_name = _("política de SLA")
+        verbose_name_plural = _("políticas de SLA")
+        ordering = ("name",)
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=["name"], name="catalog_slapolicy_name_uniq"),
+            models.UniqueConstraint(
+                fields=["is_default"],
+                condition=Q(is_default=True),
+                name="catalog_slapolicy_single_default",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class SLATarget(BaseModel):
+    """Response and resolution targets of a policy for one priority (spec 2.4)."""
+
+    policy = models.ForeignKey(
+        SLAPolicy, verbose_name=_("política"), on_delete=models.PROTECT, related_name="targets"
+    )
+    priority = models.CharField(_("prioridad"), max_length=2, choices=Priority.choices)
+    response_minutes = models.PositiveIntegerField(_("primera respuesta (minutos)"))
+    resolution_minutes = models.PositiveIntegerField(_("resolución (minutos)"))
+    calendar = models.ForeignKey(
+        BusinessCalendar,
+        verbose_name=_("calendario"),
+        on_delete=models.PROTECT,
+        related_name="sla_targets",
+    )
+    is_active = models.BooleanField(_("activa"), default=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        verbose_name = _("meta de SLA")
+        verbose_name_plural = _("metas de SLA")
+        ordering = ("policy__name", "priority")
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["policy", "priority"], name="catalog_slatarget_policy_priority_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(priority__in=Priority.values), name="catalog_slatarget_priority_valid"
+            ),
+            models.CheckConstraint(
+                condition=Q(response_minutes__gt=0) & Q(resolution_minutes__gt=0),
+                name="catalog_slatarget_minutes_positive",
+            ),
+            models.CheckConstraint(
+                condition=Q(resolution_minutes__gte=F("response_minutes")),
+                name="catalog_slatarget_resolution_gte_response",
+                violation_error_message=_(
+                    "El tiempo de resolución no puede ser menor que el de primera respuesta."
+                ),
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.policy} · {self.priority}"
+
+
+class ClosureCode(BaseModel):
+    """Code required to resolve a ticket (spec 2.5)."""
+
+    code = models.CharField(_("código"), max_length=30)
+    name = models.CharField(_("nombre"), max_length=150)
+    applies_to = models.CharField(
+        _("aplica a"), max_length=20, choices=ClosureScope.choices, default=ClosureScope.BOTH
+    )
+    is_active = models.BooleanField(_("activo"), default=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        verbose_name = _("código de cierre")
+        verbose_name_plural = _("códigos de cierre")
+        ordering = ("code",)
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=["code"], name="catalog_closurecode_code_uniq"),
+            models.CheckConstraint(
+                condition=Q(applies_to__in=ClosureScope.values),
+                name="catalog_closurecode_applies_to_valid",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.code} · {self.name}"

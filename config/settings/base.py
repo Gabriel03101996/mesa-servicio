@@ -45,6 +45,7 @@ DJANGO_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "django_celery_beat",  # spec 7.1: periodic tasks stored in the database
+    "simple_history",  # spec 8.1, 12.5: change history of business models
 ]
 
 # Order follows the dependency direction of spec 7.3, rule 4.
@@ -71,6 +72,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "simple_history.middleware.HistoryRequestMiddleware",  # after auth: records history_user
     "django.contrib.messages.middleware.MessageMiddleware",
     "apps.core.middleware.DomainErrorMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",

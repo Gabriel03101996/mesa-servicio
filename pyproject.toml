@@ -68,7 +68,7 @@ warn_redundant_casts = true
 warn_return_any = true
 
 [[tool.mypy.overrides]]
-module = ["environ", "celery", "celery.*", "kombu", "django_celery_beat", "django_celery_beat.*"]  # sin tipos publicados
+module = ["environ", "celery", "celery.*", "kombu", "django_celery_beat", "django_celery_beat.*", "simple_history.*"]  # sin tipos publicados
 ignore_missing_imports = true
 
 [tool.django-stubs]

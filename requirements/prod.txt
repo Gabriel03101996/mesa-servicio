@@ -88,6 +88,7 @@ django==5.2.19 \
     #   -c requirements/base.txt
     #   -r requirements/base.in
     #   django-celery-beat
+    #   django-simple-history
     #   django-storages
     #   django-timezone-field
 django-celery-beat==2.9.0 \
@@ -99,6 +100,12 @@ django-celery-beat==2.9.0 \
 django-environ==0.14.0 \
     --hash=sha256:8dbe8a57f0a540ab8abd6f54f230de5e99e3a2c9d797cb9caecb037bca3d47d8 \
     --hash=sha256:b6c48d93b9d2ff8a3ea14099e90c35aa4f101c1b4d5f262dfee0d27b06742ed7
+    # via
+    #   -c requirements/base.txt
+    #   -r requirements/base.in
+django-simple-history==3.13.0 \
+    --hash=sha256:1cf1d83054479f64aee022023afc1671843aa0a99888799c5c4c3966b0252521 \
+    --hash=sha256:ca3c1e4ccd5f16f45fbbef6015ee2a246465fd9bd924100df8e9dfb368c4f26c
     # via
     #   -c requirements/base.txt
     #   -r requirements/base.in

@@ -430,11 +430,11 @@ Treinta y cinco modelos repartidos en las once apps. Todos heredan de un modelo 
 | accounts | User | email, full\_name, role, entity (FK, opcional), phone, is\_active | email único en minúsculas; CHECK: Solicitante y Consulta exigen entidad |
 | accounts | Contact | email, name, entity (FK), user (FK, opcional) | email único; todo solicitante de un ticket es un Contact |
 | catalog | Service | name, description, is\_active | name único |
-| catalog | Category | service, parent (FK a sí misma), name, level 1-2, default\_group, default\_ticket\_type, default\_priority | único (service, parent, name) |
+| catalog | Category | service, parent (FK a sí misma), name, level 1-2, default\_ticket\_type, default\_priority | único (service, parent, name); una subcategoría no tiene hijos; el grupo por defecto de cada subcategoría vive en staff.CategoryRouting (regla de dependencias, 7.3) |
 | catalog | PriorityMatrix | impact, urgency, priority | único (impact, urgency); 9 filas |
 | catalog | BusinessCalendar | name, is\_24x7, work\_hours (JSON por día) | — |
 | catalog | Holiday | calendar, date, name | único (calendar, date) |
-| catalog | SLAPolicy | name, contract (FK, opcional), is\_default | solo una política por defecto |
+| catalog | SLAPolicy | name, is\_default | name único; solo una política por defecto; el contrato apunta a su política con Contract.sla\_policy (regla de dependencias, 7.3) |
 | catalog | SLATarget | policy, priority, response\_minutes, resolution\_minutes, calendar | único (policy, priority) |
 | catalog | ClosureCode | code, name, applies\_to | code único |
 | staff | SupportGroup | name, level (N1-N3), coordinator (FK User) | name único |
