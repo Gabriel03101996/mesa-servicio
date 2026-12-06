@@ -49,7 +49,8 @@ class NoDeleteMixin:
 
 @admin.register(BusinessCalendar)
 class BusinessCalendarAdmin(AuthorshipMixin, SimpleHistoryAdmin):
-    list_display = ("name", "is_24x7")
+    list_display = ("name", "is_24x7", "is_active")
+    list_filter = ("is_24x7", "is_active")
     search_fields = ("name",)
 
 

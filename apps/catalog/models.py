@@ -85,6 +85,7 @@ class BusinessCalendar(BaseModel):
         validators=[validate_work_hours],
         help_text=_('Por día: {"mon": [["07:00", "17:00"]]}. Se ignora si es 24x7.'),
     )
+    is_active = models.BooleanField(_("activo"), default=True)
 
     history = HistoricalRecords()
 
