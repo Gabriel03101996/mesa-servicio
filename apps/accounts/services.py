@@ -1,8 +1,11 @@
-"""Accounts write services: the single role of each user (USR-01, USR-02; spec 3, 8.2, 12.5).
+"""Accounts write services: users and their single role (USR-01, USR-02; spec 3, 8.2, 12.5).
 
 ``User.role``, ``User.entity`` and ``User.consult_entities`` are written only here. The
 role's Django group and ``is_staff`` follow the role, so the admin permissions of
 ``ROLE_MODEL_PERMISSIONS`` always match ``User.role``.
+
+A user created from the application has no usable password: the activation email
+(``tasks.send_activation_email``, queued after commit) lets them choose one (USR-01).
 """
 
 from __future__ import annotations
@@ -16,12 +19,18 @@ from django.db import transaction
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
-from apps.accounts.models import User
+from apps.accounts.models import User, UserManager
+from apps.accounts.rules import CREATE_USER, EDIT_USER
+from apps.accounts.selectors import is_pending_activation
+from apps.accounts.tasks import send_activation_email
 from apps.contracts.models import Entity
 from apps.core.audit import record_event
 from apps.core.exceptions import BusinessRuleViolation
 from apps.core.models import AuditAction
-from apps.core.permissions import Role
+from apps.core.permissions import Role, ensure_can
+
+DUPLICATE_EMAIL_MESSAGE = _("Ya existe un usuario con este correo")  # USR-01, exact text
+INVALID_LINK_MESSAGE = _("El enlace no es válido o ya venció. Pida al administrador uno nuevo.")
 
 STAFF_ROLES: frozenset[str] = frozenset({Role.ADMINISTRADOR, Role.COORDINADOR})
 
@@ -178,3 +187,131 @@ def create_user_with_role(
         detail={"new": _snapshot(role, user.entity_id, (item.pk for item in consult))},
     )
     return user
+
+
+def ensure_email_free(email: str, exclude_pk: int | None = None) -> str:
+    """Normalize ``email`` and reject it if another user has it, ignoring case (USR-01).
+
+    Model validation skips expression constraints, so this is checked by hand; the
+    ``accounts_user_email_ci_unique`` constraint remains the last line.
+    """
+    email = UserManager.normalize_email(email)
+    duplicates = User.objects.filter(email__iexact=email)
+    if exclude_pk is not None:
+        duplicates = duplicates.exclude(pk=exclude_pk)
+    if duplicates.exists():
+        raise ValidationError({"email": DUPLICATE_EMAIL_MESSAGE}, code="duplicate")
+    return email
+
+
+def _enqueue_activation_email(user_id: int) -> None:
+    """Send the activation email only if the transaction commits (spec 7.3 rule 2)."""
+    transaction.on_commit(lambda: send_activation_email.delay(user_id))
+
+
+@transaction.atomic
+def create_user(
+    email: str,
+    full_name: str,
+    phone: str,
+    role: str,
+    entity: Entity | None,
+    consult_entities: Iterable[Entity] | None,
+    by: User,
+) -> User:
+    """USR-01: the Administrador creates a user pending activation.
+
+    The password is unusable until the user follows the emailed link (valid 48 h). Role and
+    entities follow the same rules as ``assign_role``; the creation is audited.
+    """
+    ensure_can(by, CREATE_USER)
+    user = create_user_with_role(
+        email=ensure_email_free(email),
+        full_name=full_name,
+        password=None,
+        role=role,
+        by=by,
+        entity=entity,
+        consult_entities=consult_entities,
+        phone=phone,
+    )
+    _enqueue_activation_email(user.pk)
+    return user
+
+
+@transaction.atomic
+def update_user(
+    user: User,
+    *,
+    by: User,
+    email: str,
+    full_name: str,
+    phone: str,
+    role: str,
+    entity: Entity | None = None,
+    consult_entities: Iterable[Entity] | None = None,
+) -> User:
+    """USR-02: edit name, phone, email, role and entities on behalf of the Administrador.
+
+    An email change is audited with old and new values. The role goes through
+    ``assign_role`` only when role or entities change, so an Administrador can edit their
+    own name while changing their own role is still rejected.
+    """
+    ensure_can(by, EDIT_USER)
+    locked = User.objects.select_for_update().get(pk=user.pk)
+    email = ensure_email_free(email, exclude_pk=locked.pk)
+    if email != locked.email:
+        record_event(
+            AuditAction.USER_EMAIL_CHANGED,
+            actor=by,
+            obj=locked,
+            detail={"old": locked.email, "new": email},
+        )
+    locked.email = email
+    locked.full_name = full_name
+    locked.phone = phone
+    locked.save(update_fields=["email", "full_name", "phone"])
+
+    consult = list(consult_entities or [])
+    current = _snapshot(
+        locked.role, locked.entity_id, locked.consult_entities.values_list("pk", flat=True)
+    )
+    wanted = _snapshot(role, entity.pk if entity else None, (item.pk for item in consult))
+    if wanted != current:
+        assign_role(locked, role, by, entity=entity, consult_entities=consult)
+    locked.refresh_from_db()
+    return locked
+
+
+@transaction.atomic
+def resend_activation(user: User, by: User) -> User:
+    """USR-01: send a new activation link to a user still pending activation.
+
+    The unusable password is regenerated, so earlier links stop working. Audited.
+    """
+    ensure_can(by, EDIT_USER)
+    locked = User.objects.select_for_update().get(pk=user.pk)
+    if not is_pending_activation(locked):
+        raise BusinessRuleViolation(
+            gettext("Este usuario ya activó su cuenta o está desactivado."), code="not_pending"
+        )
+    locked.set_unusable_password()
+    locked.save(update_fields=["password"])
+    record_event(AuditAction.ACTIVATION_LINK_RESENT, actor=by, obj=locked)
+    _enqueue_activation_email(locked.pk)
+    return locked
+
+
+@transaction.atomic
+def activate_user(user: User, password: str) -> User:
+    """USR-01: set the password chosen through a valid activation link.
+
+    The caller has checked the token and validated the password. The pending state is checked
+    again under a row lock, so the same link cannot be used twice even by parallel requests.
+    """
+    locked = User.objects.select_for_update().get(pk=user.pk)
+    if not is_pending_activation(locked):
+        raise BusinessRuleViolation(str(INVALID_LINK_MESSAGE), code="not_pending")
+    locked.set_password(password)
+    locked.save(update_fields=["password"])
+    return locked

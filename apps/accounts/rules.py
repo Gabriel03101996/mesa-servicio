@@ -7,6 +7,8 @@ from typing import Any
 from apps.core.permissions import Role, UserLike, has_role, register_rule
 
 LIST_USERS = "accounts.list_users"
+CREATE_USER = "accounts.create_user"
+EDIT_USER = "accounts.edit_user"
 
 
 def can_list_users(user: UserLike, obj: Any = None) -> bool:
@@ -14,5 +16,17 @@ def can_list_users(user: UserLike, obj: Any = None) -> bool:
     return has_role(user, Role.ADMINISTRADOR, Role.COORDINADOR)
 
 
+def can_create_user(user: UserLike, obj: Any = None) -> bool:
+    """USR-01: only the Administrador creates users (Coordinador only reads, spec 3)."""
+    return has_role(user, Role.ADMINISTRADOR)
+
+
+def can_edit_user(user: UserLike, obj: Any = None) -> bool:
+    """USR-02: only the Administrador edits users and resends their activation link."""
+    return has_role(user, Role.ADMINISTRADOR)
+
+
 def register_rules() -> None:
     register_rule(LIST_USERS, can_list_users)
+    register_rule(CREATE_USER, can_create_user)
+    register_rule(EDIT_USER, can_edit_user)

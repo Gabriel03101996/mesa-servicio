@@ -161,20 +161,27 @@ def test_usr06_filter_by_role(admin_client: Client) -> None:
     ("status", "expected"),
     [
         ("activos", ["Activa", "Ana Administradora"]),
-        ("inactivos", ["Inactiva"]),
-        ("", ["Activa", "Ana Administradora", "Inactiva"]),
+        ("pendientes", ["Pendiente"]),
+        ("desactivados", ["Inactiva"]),
+        ("", ["Activa", "Ana Administradora", "Inactiva", "Pendiente"]),
     ],
 )
-def test_usr06_filter_by_status(admin_client: Client, status: str, expected: list[str]) -> None:
+def test_usr06_usr01_filter_by_status(
+    admin_client: Client, status: str, expected: list[str]
+) -> None:
+    """Three states (USR-01): Activo, Pendiente de activación (no usable password), Desactivado."""
     UserFactory.create(full_name="Activa")
     UserFactory.create(full_name="Inactiva", is_active=False)
+    UserFactory.create(full_name="Pendiente", password=None)
     assert names(admin_client.get(URL, {"status": status}).content) == expected
 
 
-def test_usr06_status_is_shown_with_text_and_icon(admin_client: Client) -> None:
+def test_usr06_usr01_status_is_shown_with_text_and_icon(admin_client: Client) -> None:
     UserFactory.create(full_name="Inactiva", is_active=False)
+    UserFactory.create(full_name="Pendiente", password=None)
     html = admin_client.get(URL).content.decode()
-    assert '<i class="bi bi-slash-circle" aria-hidden="true"></i>Inactivo' in html
+    assert '<i class="bi bi-slash-circle" aria-hidden="true"></i>Desactivado' in html
+    assert '<i class="bi bi-hourglass-split" aria-hidden="true"></i>Pendiente de activación' in html
     assert '<i class="bi bi-check-circle" aria-hidden="true"></i>Activo' in html
 
 

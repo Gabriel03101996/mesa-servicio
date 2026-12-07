@@ -1,0 +1,14 @@
+{% load i18n %}{% autoescape off %}{% blocktrans with name=user.full_name %}Hola, {{ name }}:{% endblocktrans %}
+
+{% trans "Se creó una cuenta para usted en la Mesa de servicio." %}
+{% trans "Para activarla, abra este enlace y elija su contraseña:" %}
+
+{{ activation_url }}
+
+{% blocktrans count hours=valid_hours %}El enlace es válido durante {{ hours }} hora y se puede usar una sola vez.{% plural %}El enlace es válido durante {{ hours }} horas y se puede usar una sola vez.{% endblocktrans %}
+{% trans "Si venció, pida al administrador de la mesa de servicio que le envíe uno nuevo." %}
+
+{% trans "Si no esperaba este mensaje, puede ignorarlo." %}
+
+{% trans "Mesa de servicio" %}
+{% endautoescape %}

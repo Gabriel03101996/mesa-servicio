@@ -1,0 +1,1 @@
+{% load i18n %}{% trans "Active su cuenta de la Mesa de servicio" %}

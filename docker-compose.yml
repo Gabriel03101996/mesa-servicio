@@ -18,6 +18,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      mailpit:
+        condition: service_started
 
   # Un worker escucha las tres colas (en producción hay uno por cola, spec 14.1).
   worker:
@@ -34,6 +36,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      mailpit:
+        condition: service_started
 
   # Exactamente una instancia: dos duplicarían las tareas programadas (spec 14.1).
   # Scheduler de base de datos (django-celery-beat): lee la programación de PostgreSQL.
@@ -76,6 +80,14 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # Solo desarrollo: captura el correo saliente (SMTP en 1025) y lo muestra en
+  # http://localhost:8025. Nada sale a Internet.
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - "8025:8025"  # interfaz web y API
+      - "1025:1025"  # SMTP sin autenticación ni TLS
 
   clamav:
     image: clamav/clamav:1.4

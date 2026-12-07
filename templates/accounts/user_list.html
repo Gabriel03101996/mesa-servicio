@@ -4,6 +4,11 @@
 {% block content %}
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
   <h1 class="sd-page-title mb-0">{% trans "Usuarios" %}</h1>
+  {% if can_create %}{# USR-01: only the Administrador; the Coordinador only reads (spec 3). #}
+    {% url 'accounts:user_create' as create_url %}
+    {% trans "Nuevo usuario" as create_label %}
+    {% include "components/button.html" with label=create_label href=create_url icon="person-plus" only %}
+  {% endif %}
 </div>
 
 {# USR-06: the filters travel in the URL. Without JavaScript the form reloads the page; with htmx only the table is replaced and the URL is updated. #}

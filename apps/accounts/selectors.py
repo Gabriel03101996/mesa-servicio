@@ -2,25 +2,60 @@
 
 from __future__ import annotations
 
+from django.contrib.auth.hashers import UNUSABLE_PASSWORD_PREFIX
+from django.db import models
 from django.db.models import Exists, OuterRef, Prefetch, Q, QuerySet
+from django.utils.http import urlsafe_base64_decode
+from django.utils.translation import gettext_lazy as _
 
 from apps.contracts.models import Entity
 
 from .models import User
 
 
+class UserStatus(models.TextChoices):
+    """Status shown in the user list (USR-01, USR-06); derived, not stored."""
+
+    ACTIVE = "activos", _("Activo")
+    PENDING = "pendientes", _("Pendiente de activación")
+    INACTIVE = "desactivados", _("Desactivado")
+
+
+# A user created by create_user has an unusable password until they follow the link (USR-01).
+_PENDING = Q(password__startswith=UNUSABLE_PASSWORD_PREFIX)
+STATUS_FILTERS: dict[str, Q] = {
+    UserStatus.ACTIVE: Q(is_active=True) & ~_PENDING,
+    UserStatus.PENDING: Q(is_active=True) & _PENDING,
+    UserStatus.INACTIVE: Q(is_active=False),
+}
+
+
+def user_status(user: User) -> UserStatus:
+    """Activo, Pendiente de activación (no usable password yet) or Desactivado."""
+    if not user.is_active:
+        return UserStatus.INACTIVE
+    if not user.has_usable_password():
+        return UserStatus.PENDING
+    return UserStatus.ACTIVE
+
+
+def is_pending_activation(user: User) -> bool:
+    return user_status(user) == UserStatus.PENDING
+
+
 def list_users(
     *,
     search: str = "",
     role: str = "",
-    is_active: bool | None = None,
+    status: str = "",
     entity_id: int | None = None,
 ) -> QuerySet[User]:
     """USR-06: users filtered by role, status and entity, searched by name or email.
 
-    The search ignores case and accents (PostgreSQL unaccent) and treats ``%`` and ``_``
-    literally. The entity filter matches the Solicitante's entity and the Consulta user's
-    consult entities, each user once. The query count does not grow with the rows (RNF-02).
+    ``status`` is a ``UserStatus`` value (empty: all). The search ignores case and accents
+    (PostgreSQL unaccent) and treats ``%`` and ``_`` literally. The entity filter matches the
+    Solicitante's entity and the Consulta user's consult entities, each user once. The query
+    count does not grow with the rows (RNF-02).
     """
     users = User.objects.select_related("entity").prefetch_related(
         Prefetch("consult_entities", queryset=Entity.objects.order_by("name", "pk"))
@@ -32,11 +67,20 @@ def list_users(
         )
     if role:
         users = users.filter(role=role)
-    if is_active is not None:
-        users = users.filter(is_active=is_active)
+    if status in STATUS_FILTERS:
+        users = users.filter(STATUS_FILTERS[status])
     if entity_id is not None:
         consults = User.consult_entities.through.objects.filter(
             user_id=OuterRef("pk"), entity_id=entity_id
         )
         users = users.filter(Q(entity_id=entity_id) | Q(Exists(consults)))
     return users.order_by("full_name", "pk")
+
+
+def user_from_uidb64(uidb64: str) -> User | None:
+    """The user encoded in an activation link, or None for any malformed or unknown id."""
+    try:
+        pk = int(urlsafe_base64_decode(uidb64).decode())
+    except (ValueError, TypeError, OverflowError, UnicodeDecodeError):
+        return None
+    return User.objects.filter(pk=pk).first()

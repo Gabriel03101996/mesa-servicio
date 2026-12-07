@@ -55,6 +55,10 @@ body {
 .sd-badge--task-red { --sd-badge-bg: var(--sd-task-red-bg); --sd-badge-fg: var(--sd-task-red-fg); }
 .sd-badge--active { --sd-badge-bg: var(--sd-user-active-bg); --sd-badge-fg: var(--sd-user-active-fg); }
 .sd-badge--inactive { --sd-badge-bg: var(--sd-user-inactive-bg); --sd-badge-fg: var(--sd-user-inactive-fg); }
+.sd-badge--pending { --sd-badge-bg: var(--sd-user-pending-bg); --sd-badge-fg: var(--sd-user-pending-fg); }
+
+/* --- Forms ------------------------------------------------------------------------------- */
+.sd-form-narrow { max-width: 40rem; }
 
 /* --- Messages ---------------------------------------------------------------------------- */
 .sd-alert {

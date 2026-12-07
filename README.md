@@ -43,7 +43,16 @@ una terminal de WSL (el código dentro del sistema de archivos de WSL, no en `/m
 | `beat` | build local (target `dev`) | Celery beat, una sola instancia; scheduler de base de datos (django-celery-beat) |
 | `db` | postgres:16 | volumen `pgdata`, healthcheck con `pg_isready` |
 | `redis` | redis:7 | volumen `redisdata` (AOF), healthcheck con `redis-cli ping` |
+| `mailpit` | axllent/mailpit:v1.34.1 | solo desarrollo: recibe el correo saliente por SMTP en el puerto 1025 y lo muestra en <http://localhost:8025> |
 | `clamav` | clamav/clamav:1.4 | volumen `clamdata` para las firmas; la primera vez tarda unos minutos en descargarlas |
+
+### Correo en desarrollo
+
+Con `EMAIL_URL=smtp://mailpit:1025` (valor de `.env.example`) todo correo que envía la
+aplicación (por ejemplo, el enlace de activación de un usuario nuevo) queda en Mailpit y no
+sale a Internet. Ábrelo en <http://localhost:8025>. Los correos los envía el `worker` de
+Celery (cola `mail`), así que debe estar arriba. La prueba e2e del flujo de activación lee
+el correo con la API de Mailpit (`docker compose run --rm web pytest -m e2e`).
 
 ### Carga inicial
 

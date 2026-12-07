@@ -24,6 +24,7 @@ from apps.core.logging import (
     LogContext,
     clean_request_id,
     get_context,
+    mask,
     new_request_id,
     reset_context,
     set_context,
@@ -45,7 +46,7 @@ class RequestIdMiddleware:
         request_id = clean_request_id(request.headers.get(REQUEST_ID_HEADER)) or new_request_id()
         # Also on the request: django.request logs 4xx after this middleware has reset the context.
         request.request_id = request_id  # type: ignore[attr-defined]
-        ctx = LogContext(request_id=request_id, path=request.path)
+        ctx = LogContext(request_id=request_id, path=mask(request.path))  # no tokens in logs
         token = set_context(ctx)
         started = time.perf_counter()
         status: int | None = 500  # if the view raises, the exception becomes a 500

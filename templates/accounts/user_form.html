@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% if is_new %}{% trans "Nuevo usuario" %}{% else %}{% trans "Editar usuario" %}{% endif %} · {{ block.super }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <h1 class="sd-page-title mb-0">{% if is_new %}{% trans "Nuevo usuario" %}{% else %}{% blocktrans with name=edited_user.full_name %}Editar usuario: {{ name }}{% endblocktrans %}{% endif %}</h1>
+  {% url 'accounts:user_list' as list_url %}
+  {% trans "Volver a la lista" as back_label %}
+  {% include "components/button.html" with label=back_label href=list_url icon="arrow-left" variant="secondary" only %}
+</div>
+
+{# USR-01, USR-02: the view calls services.create_user / services.update_user with the cleaned data. #}
+<form method="post" novalidate class="sd-form-narrow">
+  {% csrf_token %}
+  {% if form.non_field_errors %}
+    {% for error in form.non_field_errors %}
+      {% include "components/message.html" with level="error" text=error only %}
+    {% endfor %}
+  {% endif %}
+
+  {% include "accounts/_field.html" with field=form.email %}
+  {% if is_new %}<p class="form-text mt-n2 mb-3">{% trans "Le enviaremos a este correo un enlace, válido 48 horas, para que elija su contraseña." %}</p>{% endif %}
+  {% include "accounts/_field.html" with field=form.full_name %}
+  {% include "accounts/_field.html" with field=form.phone %}
+
+  {# Alpine (static/js/app.js, CSP build): shows the entity fields that the role needs. Without JavaScript every field is visible and the server validates them. #}
+  <fieldset x-data="roleFields" class="mb-3">
+    <legend class="sd-block-title">{% trans "Rol" %}</legend>
+    {% include "accounts/_field.html" with field=form.new_role %}
+    <div x-show="showEntity">
+      {% include "accounts/_field.html" with field=form.new_entity %}
+    </div>
+    <div x-show="showConsult">
+      {% include "accounts/_field.html" with field=form.new_consult_entities %}
+    </div>
+  </fieldset>
+
+  <div class="d-flex gap-2">
+    {% if is_new %}{% trans "Crear usuario" as submit_label %}{% else %}{% trans "Guardar" as submit_label %}{% endif %}
+    {% include "components/button.html" with label=submit_label icon="check-lg" only %}
+  </div>
+</form>
+{% endblock %}

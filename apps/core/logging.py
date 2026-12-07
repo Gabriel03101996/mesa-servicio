@@ -111,10 +111,14 @@ _DOCUMENT_RE = re.compile(
 )
 # NIT written as such: 900.123.456-7 or 900123456-7.
 _NIT_RE = re.compile(r"\b(?:\d{3}\.\d{3}\.\d{3}|\d{9,10})-\d\b")
+# URL path segment shaped like a Django one-time token (base36 timestamp, "-", hex hash), as in
+# /activar/<uidb64>/<token>/ (USR-01) and password reset links (USR-05).
+_URL_TOKEN_RE = re.compile(r"(?<=/)[0-9a-z]{1,13}-[0-9a-f]{20,}(?=/|$|\s|\?)")
 
 
 def mask(text: str) -> str:
     """Mask sensitive values in ``text`` (spec 12.4)."""
+    text = _URL_TOKEN_RE.sub(_MASK, text)
     text = _SECRET_RE.sub(lambda m: m["key"] + _MASK, text)
     text = _BEARER_RE.sub(f"Bearer {_MASK}", text)
     text = _DOCUMENT_RE.sub(lambda m: m["key"] + _MASK, text)

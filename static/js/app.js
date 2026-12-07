@@ -20,4 +20,32 @@ document.addEventListener("alpine:init", () => {
       return this.open ? "is-open" : "";
     },
   }));
+
+  // USR-01, USR-02: user form. Shows the entity only for Solicitante and the consult entities
+  // only for Consulta, and clears a field when it is hidden so that a value the user can no
+  // longer see is not sent. Without JavaScript every field is shown and the server validates.
+  // Role values: apps.core.permissions.Role.
+  window.Alpine.data("roleFields", () => ({
+    role: "",
+    init() {
+      this.role = this.$refs.role ? this.$refs.role.value : "";
+    },
+    sync() {
+      this.role = this.$refs.role.value;
+      if (!this.showEntity && this.$refs.entity) {
+        this.$refs.entity.value = "";
+      }
+      if (!this.showConsult && this.$refs.consult) {
+        for (const option of this.$refs.consult.options) {
+          option.selected = false;
+        }
+      }
+    },
+    get showEntity() {
+      return this.role === "Solicitante";
+    },
+    get showConsult() {
+      return this.role === "Consulta";
+    },
+  }));
 });

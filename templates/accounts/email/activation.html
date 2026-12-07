@@ -1,0 +1,24 @@
+{% load i18n %}<!doctype html>
+<html lang="es-CO">
+<head>
+  <meta charset="utf-8">
+  <title>{% trans "Active su cuenta de la Mesa de servicio" %}</title>
+</head>
+<body style="margin:0;padding:24px;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#212529;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #dee2e6;border-radius:8px;">
+    <tr>
+      <td style="padding:24px;">
+        <h1 style="margin:0 0 16px;font-size:20px;">{% trans "Active su cuenta" %}</h1>
+        <p style="margin:0 0 12px;">{% blocktrans with name=user.full_name %}Hola, {{ name }}:{% endblocktrans %}</p>
+        <p style="margin:0 0 12px;">{% trans "Se creó una cuenta para usted en la Mesa de servicio. Para activarla, elija su contraseña:" %}</p>
+        <p style="margin:24px 0;">
+          <a href="{{ activation_url }}" style="display:inline-block;padding:10px 20px;background:#0b5ed7;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;">{% trans "Activar mi cuenta" %}</a>
+        </p>
+        <p style="margin:0 0 12px;">{% blocktrans count hours=valid_hours %}El enlace es válido durante {{ hours }} hora y se puede usar una sola vez.{% plural %}El enlace es válido durante {{ hours }} horas y se puede usar una sola vez.{% endblocktrans %} {% trans "Si venció, pida al administrador de la mesa de servicio que le envíe uno nuevo." %}</p>
+        <p style="margin:0 0 12px;">{% trans "Si el botón no funciona, copie esta dirección en su navegador:" %}<br><a href="{{ activation_url }}" style="color:#0b5ed7;word-break:break-all;">{{ activation_url }}</a></p>
+        <p style="margin:16px 0 0;color:#6c757d;font-size:13px;">{% trans "Si no esperaba este mensaje, puede ignorarlo." %}</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

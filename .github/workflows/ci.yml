@@ -224,6 +224,12 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
+      # USR-01: la e2e de activación lee el correo con la API de Mailpit.
+      mailpit:
+        image: axllent/mailpit:v1.34.1
+        ports:
+          - 1025:1025
+          - 8025:8025
     env:
       # Mismos valores de prueba que el job tests; no son secretos.
       DJANGO_SETTINGS_MODULE: config.settings.test
@@ -239,6 +245,7 @@ jobs:
       STORAGE_BACKEND: filesystem
       CLAMD_HOST: localhost
       CLAMD_PORT: "3310"
+      E2E_MAILPIT_HOST: localhost  # en docker compose es "mailpit"
     steps:
       - uses: actions/checkout@v4
 

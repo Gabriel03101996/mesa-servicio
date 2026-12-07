@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Enlace no válido" %} · {{ block.super }}{% endblock %}
+{% block content %}
+{# USR-01: same page for an unknown, tampered, expired or used link: it never tells whether an account exists. #}
+{% trans "El enlace no es válido o ya venció" as title %}
+{% trans "Los enlaces de activación sirven una sola vez y durante 48 horas. Pida al administrador de la mesa de servicio que le envíe uno nuevo. Si ya activó su cuenta, inicie sesión con su correo y su contraseña." as text %}
+{% include "components/empty_state.html" with title=title text=text icon="link-45deg" heading=1 only %}
+{% endblock %}

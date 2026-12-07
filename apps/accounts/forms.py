@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 from django import forms
-from django.contrib.auth.forms import BaseUserCreationForm
+from django.contrib.auth.forms import BaseUserCreationForm, SetPasswordForm
 from django.contrib.auth.forms import UserChangeForm as BaseUserChangeForm
 from django.core.exceptions import ValidationError
 from django.db.models import Q
@@ -13,7 +13,8 @@ from apps.contracts.models import Entity
 from apps.core.permissions import Role
 
 from .models import User, UserManager
-from .services import validate_role_data
+from .selectors import UserStatus
+from .services import DUPLICATE_EMAIL_MESSAGE, validate_role_data
 
 # Role and entities are form-only fields (not model fields of the form): the admin writes
 # them through assign_role / create_user_with_role, never by saving the instance (USR-02).
@@ -28,7 +29,7 @@ def _check_email_free(email: str, exclude_pk: int | None = None) -> str:
     if exclude_pk is not None:
         duplicates = duplicates.exclude(pk=exclude_pk)
     if duplicates.exists():
-        raise forms.ValidationError(_("Ya existe un usuario con este correo"), code="duplicate")
+        raise forms.ValidationError(DUPLICATE_EMAIL_MESSAGE, code="duplicate")
     return email
 
 
@@ -116,8 +117,59 @@ class UserChangeForm(RoleFieldsMixin, BaseUserChangeForm):
         return _check_email_free(self.cleaned_data["email"], exclude_pk=self.instance.pk)
 
 
-STATUS_ACTIVE = "activos"
-STATUS_INACTIVE = "inactivos"
+class UserForm(RoleFieldsMixin, forms.ModelForm):
+    """USR-01, USR-02: create or edit a user from the application (not the Django admin).
+
+    Never saved directly: the view passes ``cleaned_data`` to ``services.create_user`` or
+    ``services.update_user``. The ``roleFields`` Alpine component (static/js/app.js) shows the
+    entity only for Solicitante and the consult entities only for Consulta; without
+    JavaScript every field is shown and ``validate_role_data`` checks them on the server.
+    """
+
+    class Meta:
+        model = User
+        fields = ("email", "full_name", "phone")
+        widgets: ClassVar[dict[str, forms.Widget]] = {
+            "email": forms.EmailInput(attrs={"class": "form-control", "autocomplete": "off"}),
+            "full_name": forms.TextInput(attrs={"class": "form-control"}),
+            "phone": forms.TextInput(attrs={"class": "form-control", "autocomplete": "off"}),
+        }
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._init_role_fields()
+        self.fields["email"].help_text = ""
+        self.fields["new_role"].widget.attrs.update(
+            {"class": "form-select", "x-ref": "role", "x-on:change": "sync"}
+        )
+        self.fields["new_entity"].widget.attrs.update({"class": "form-select", "x-ref": "entity"})
+        self.fields["new_consult_entities"].widget.attrs.update(
+            {"class": "form-select", "x-ref": "consult", "size": "6"}
+        )
+
+    def clean_email(self) -> str:
+        return _check_email_free(self.cleaned_data["email"], exclude_pk=self.instance.pk)
+
+    def service_kwargs(self) -> dict[str, Any]:
+        """Arguments shared by ``create_user`` and ``update_user``."""
+        data = self.cleaned_data
+        return {
+            "email": data["email"],
+            "full_name": data["full_name"],
+            "phone": data.get("phone", ""),
+            "role": data.get("new_role") or "",
+            "entity": data.get("new_entity"),
+            "consult_entities": list(data.get("new_consult_entities") or []),
+        }
+
+
+class ActivationForm(SetPasswordForm):
+    """USR-01, USR-04: the new user chooses a password (Django validators, 12+ characters)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs["class"] = "form-control"
 
 
 class UserFilterForm(forms.Form):
@@ -145,11 +197,7 @@ class UserFilterForm(forms.Form):
     status = forms.ChoiceField(
         label=_("Estado"),
         required=False,
-        choices=[
-            ("", _("Todos")),
-            (STATUS_ACTIVE, _("Activos")),
-            (STATUS_INACTIVE, _("Inactivos")),
-        ],
+        choices=[("", _("Todos")), *UserStatus.choices],
         widget=forms.Select(attrs={"class": "form-select"}),
     )
     entity = forms.ModelChoiceField(
@@ -166,12 +214,11 @@ class UserFilterForm(forms.Form):
         Call after ``is_valid()``: ``cleaned_data`` keeps only the fields that validated.
         """
         data = getattr(self, "cleaned_data", {})
-        status = data.get("status", "")
         entity = data.get("entity")
         return {
             "search": data.get("q", ""),
             "role": data.get("role", ""),
-            "is_active": {STATUS_ACTIVE: True, STATUS_INACTIVE: False}.get(status),
+            "status": data.get("status", ""),
             "entity_id": entity.pk if entity is not None else None,
         }
 

@@ -115,10 +115,16 @@ SESSION_ENGINE = "django.contrib.sessions.backends.cache"
 SESSION_CACHE_ALIAS = "default"
 
 # --- Authentication ------------------------------------------------------------------------
-# Django's standard validators; the concrete password policy belongs to the USR module.
+# Django's standard validators with a 12-character minimum (USR-04).
 AUTH_PASSWORD_VALIDATORS = [
-    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
-    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+        "OPTIONS": {"user_attributes": ("email", "full_name")},
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "OPTIONS": {"min_length": 12},
+    },
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
@@ -258,6 +264,7 @@ CELERY_TASK_QUEUES = (
 )
 CELERY_TASK_DEFAULT_ROUTING_KEY = "default"
 CELERY_TASK_ROUTES = {
+    "apps.accounts.tasks.send_activation_email": {"queue": "mail"},  # USR-01
     "apps.mailintake.tasks.*": {"queue": "mail"},
     "apps.reports.tasks.*": {"queue": "reports"},
 }

@@ -58,9 +58,11 @@
   --sd-message-info-bg: #cff4fc;
   --sd-message-info-fg: #055160;
 
-  /* User status (USR-06): active, inactive. */
+  /* User status (USR-01, USR-06): active, pending activation, inactive. */
   --sd-user-active-bg: #d1e7dd;
   --sd-user-active-fg: #0f5132;
+  --sd-user-pending-bg: #fff3cd;
+  --sd-user-pending-fg: #664d03;
   --sd-user-inactive-bg: #e2e3e5;
   --sd-user-inactive-fg: #41464b;
 
