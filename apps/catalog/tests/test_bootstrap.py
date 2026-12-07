@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Iterator
 from io import StringIO
 from zoneinfo import ZoneInfo
@@ -53,6 +54,21 @@ COUNTED = (
     PeriodicTask,
     CrontabSchedule,
 )
+# Report sections of a run on 2026-06-15 (see the june_2026 fixture).
+SECTIONS = {
+    "Roles",
+    "Calendarios",
+    "Festivos 2026-2027",
+    "Matriz de prioridad",
+    "Políticas de SLA",
+    "Metas de SLA",
+    "Códigos de cierre",
+    "Tareas periódicas",
+    "Entidad por identificar",  # CON-01, registered through apps.core.bootstrap
+}
+SECTION_LINE = re.compile(
+    r"^(?P<name>[^:]+): (?P<counts>\d+ (?:creados|se crearían), \d+ ya existían)"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -69,6 +85,14 @@ def run(*args: str) -> tuple[str, str]:
 
 def totals() -> dict[str, int]:
     return {model.__name__: model.objects.count() for model in COUNTED}
+
+
+def report(out: str) -> dict[str, str]:
+    """Section name -> counts text, for each section line of the bootstrap report."""
+    matches = [m for line in out.splitlines() if (m := SECTION_LINE.match(line))]
+    names = [m["name"] for m in matches]
+    assert len(names) == len(set(names)), names
+    return {m["name"]: m["counts"] for m in matches}
 
 
 def codes(group: str) -> set[str]:
@@ -158,14 +182,15 @@ def test_cfg02_loaded_values_follow_the_spec() -> None:
 
 # --- Idempotence -----------------------------------------------------------------------------
 def test_cfg02_second_run_creates_nothing() -> None:
+    """CFG-02: a second run creates nothing in any section of the report."""
     run()
     before = totals()
     out, err = run()
     assert err == ""
     assert totals() == before
-    sections = [line for line in out.splitlines() if " ya existían" in line]
-    assert len(sections) == 8
-    assert all(": 0 creados," in line for line in sections), sections
+    sections = report(out)
+    assert set(sections) == SECTIONS
+    assert all(counts.startswith("0 creados,") for counts in sections.values()), sections
     assert "(0 permisos asignados)" in out
 
 
