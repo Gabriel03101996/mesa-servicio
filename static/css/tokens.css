@@ -58,6 +58,12 @@
   --sd-message-info-bg: #cff4fc;
   --sd-message-info-fg: #055160;
 
+  /* User status (USR-06): active, inactive. */
+  --sd-user-active-bg: #d1e7dd;
+  --sd-user-active-fg: #0f5132;
+  --sd-user-inactive-bg: #e2e3e5;
+  --sd-user-inactive-fg: #41464b;
+
   --sd-font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --sd-font-weight-regular: 400;
   --sd-font-weight-bold: 600;  /* spec 6.1: at most two font weights */

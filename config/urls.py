@@ -14,6 +14,7 @@ handler500 = "apps.core.error_views.server_error"
 
 urlpatterns: list[URLPattern | URLResolver] = [
     path("admin/", admin.site.urls),
+    path("administracion/", include("apps.accounts.urls")),
     path("", include("apps.dashboard.urls")),
 ]
 

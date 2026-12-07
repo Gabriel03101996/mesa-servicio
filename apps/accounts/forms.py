@@ -114,3 +114,71 @@ class UserChangeForm(RoleFieldsMixin, BaseUserChangeForm):
 
     def clean_email(self) -> str:
         return _check_email_free(self.cleaned_data["email"], exclude_pk=self.instance.pk)
+
+
+STATUS_ACTIVE = "activos"
+STATUS_INACTIVE = "inactivos"
+
+
+class UserFilterForm(forms.Form):
+    """USR-06: search and filters of the user list; they travel in the query string."""
+
+    q = forms.CharField(
+        label=_("Buscar"),
+        required=False,
+        max_length=150,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "type": "search",
+                "placeholder": _("Nombre o correo"),
+                "autocomplete": "off",
+            }
+        ),
+    )
+    role = forms.ChoiceField(
+        label=_("Rol"),
+        required=False,
+        choices=[("", _("Todos")), *Role.choices],
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    status = forms.ChoiceField(
+        label=_("Estado"),
+        required=False,
+        choices=[
+            ("", _("Todos")),
+            (STATUS_ACTIVE, _("Activos")),
+            (STATUS_INACTIVE, _("Inactivos")),
+        ],
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    entity = forms.ModelChoiceField(
+        label=_("Entidad"),
+        required=False,
+        queryset=Entity.objects.order_by("name", "pk"),
+        empty_label=_("Todas"),
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+
+    def filters(self) -> dict[str, Any]:
+        """Keyword arguments for ``selectors.list_users``; invalid values are ignored.
+
+        Call after ``is_valid()``: ``cleaned_data`` keeps only the fields that validated.
+        """
+        data = getattr(self, "cleaned_data", {})
+        status = data.get("status", "")
+        entity = data.get("entity")
+        return {
+            "search": data.get("q", ""),
+            "role": data.get("role", ""),
+            "is_active": {STATUS_ACTIVE: True, STATUS_INACTIVE: False}.get(status),
+            "entity_id": entity.pk if entity is not None else None,
+        }
+
+    def query_params(self) -> dict[str, str]:
+        """The valid, non-empty filters as query-string values (pagination links)."""
+        data = getattr(self, "cleaned_data", {})
+        params = {name: data.get(name) for name in ("q", "role", "status")}
+        entity = data.get("entity")
+        params["entity"] = str(entity.pk) if entity is not None else ""
+        return {name: str(value) for name, value in params.items() if value}

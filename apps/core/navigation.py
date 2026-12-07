@@ -39,7 +39,7 @@ MENU: tuple[NavItem, ...] = (
     NavItem("contracts", _("Contratos"), None, (ADMIN, COORD, AGENT, VIEWER)),
     NavItem("staff", _("Personal"), None, (ADMIN, COORD, AGENT)),
     NavItem("reports", _("Reportes"), None, (ADMIN, COORD, AGENT, VIEWER)),
-    NavItem("admin", _("Administración"), None, (ADMIN, COORD)),
+    NavItem("admin", _("Administración"), "accounts:user_list", (ADMIN, COORD)),
 )
 
 NEW_TICKET_ROLES: tuple[Role, ...] = (ADMIN, COORD, AGENT, REQUESTER)

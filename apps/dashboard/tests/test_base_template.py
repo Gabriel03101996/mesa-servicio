@@ -122,8 +122,10 @@ def test_fnd06_sidebar_lists_eight_entries_in_order(logged_client: Client) -> No
     body = logged_client.get("/").content.decode()
     assert parse(body).nav_entries == NAV_ENTRIES
     assert 'href="/" aria-current="page">Inicio</a>' in body
-    # Entries without a screen yet are marked disabled for assistive technology.
-    assert body.count('href="#" aria-disabled="true"') >= len(NAV_ENTRIES) - 1
+    # Entries without a screen yet are marked disabled for assistive technology
+    # (Inicio and Administración, USR-06, have their screen).
+    assert body.count('href="#" aria-disabled="true"') == len(NAV_ENTRIES) - 2
+    assert 'href="/administracion/usuarios/">Administración</a>' in body
 
 
 def test_fnd06_htmx_config_swaps_422_and_503_and_sends_csrf(logged_client: Client) -> None:

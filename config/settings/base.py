@@ -44,6 +44,7 @@ DJANGO_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "django.contrib.postgres",  # USR-06: unaccent lookup (extension created in accounts 0003)
     "django_celery_beat",  # spec 7.1: periodic tasks stored in the database
     "simple_history",  # spec 8.1, 12.5: change history of business models
 ]

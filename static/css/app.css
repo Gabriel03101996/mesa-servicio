@@ -53,6 +53,8 @@ body {
 .sd-badge--task-green { --sd-badge-bg: var(--sd-task-green-bg); --sd-badge-fg: var(--sd-task-green-fg); }
 .sd-badge--task-yellow { --sd-badge-bg: var(--sd-task-yellow-bg); --sd-badge-fg: var(--sd-task-yellow-fg); }
 .sd-badge--task-red { --sd-badge-bg: var(--sd-task-red-bg); --sd-badge-fg: var(--sd-task-red-fg); }
+.sd-badge--active { --sd-badge-bg: var(--sd-user-active-bg); --sd-badge-fg: var(--sd-user-active-fg); }
+.sd-badge--inactive { --sd-badge-bg: var(--sd-user-inactive-bg); --sd-badge-fg: var(--sd-user-inactive-fg); }
 
 /* --- Messages ---------------------------------------------------------------------------- */
 .sd-alert {

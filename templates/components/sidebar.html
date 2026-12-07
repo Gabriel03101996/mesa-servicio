@@ -5,7 +5,7 @@
   <div class="sd-sidebar-brand">{% trans "Mesa de servicio" %}</div>
   <nav aria-label="{% trans 'Principal' %}">
     <ul class="list-unstyled mb-0">
-      {% with current=request.resolver_match.url_name %}
+      {% with current=request.resolver_match.view_name %}
       {% for item in items %}
         {% if item.url_name %}
       <li><a class="sd-nav-link" data-nav-item href="{% url item.url_name %}"{% if current == item.url_name %} aria-current="page"{% endif %}>{{ item.label }}</a></li>
