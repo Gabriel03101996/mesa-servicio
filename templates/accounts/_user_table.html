@@ -1,0 +1,54 @@
+{% load i18n %}{# USR-06: user table; returned alone to htmx requests (accounts.views.user_list). #}
+<div id="tabla-usuarios" aria-live="polite">
+{% if users %}
+  <p class="text-body-secondary mb-2">{% blocktrans count counter=page_obj.paginator.count %}{{ counter }} usuario{% plural %}{{ counter }} usuarios{% endblocktrans %}</p>
+  <div class="table-responsive">
+    <table class="table align-middle">
+      <caption class="visually-hidden">{% trans "Lista de usuarios" %}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{% trans "Nombre" %}</th>
+          <th scope="col">{% trans "Correo" %}</th>
+          <th scope="col">{% trans "Rol" %}</th>
+          <th scope="col">{% trans "Entidad" %}</th>
+          <th scope="col">{% trans "Estado" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for u in users %}
+        <tr data-user-row>
+          <td>{{ u.full_name }}</td>
+          <td>{{ u.email }}</td>
+          <td>{% if u.role %}{{ u.get_role_display }}{% elif u.is_superuser %}{% trans "Superusuario" %}{% else %}—{% endif %}</td>
+          <td>{% if u.entity %}{{ u.entity.name }}{% else %}{% for e in u.consult_entities.all %}{{ e.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}{% endif %}</td>
+          <td>{% if u.is_active %}<span class="sd-badge sd-badge--active"><i class="bi bi-check-circle" aria-hidden="true"></i>{% trans "Activo" %}</span>{% else %}<span class="sd-badge sd-badge--inactive"><i class="bi bi-slash-circle" aria-hidden="true"></i>{% trans "Inactivo" %}</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if page_obj.has_other_pages %}
+  <nav aria-label="{% trans 'Paginación de usuarios' %}">
+    <ul class="pagination mb-0" hx-target="#tabla-usuarios" hx-swap="outerHTML" hx-push-url="true">
+      {% if page_obj.has_previous %}
+      <li class="page-item"><a class="page-link" href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page_obj.previous_page_number }}" hx-get="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page_obj.previous_page_number }}" rel="prev">{% trans "Anterior" %}</a></li>
+      {% else %}
+      <li class="page-item disabled"><span class="page-link">{% trans "Anterior" %}</span></li>
+      {% endif %}
+      <li class="page-item active" aria-current="page"><span class="page-link">{% blocktrans with number=page_obj.number total=page_obj.paginator.num_pages %}Página {{ number }} de {{ total }}{% endblocktrans %}</span></li>
+      {% if page_obj.has_next %}
+      <li class="page-item"><a class="page-link" href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page_obj.next_page_number }}" hx-get="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page_obj.next_page_number }}" rel="next">{% trans "Siguiente" %}</a></li>
+      {% else %}
+      <li class="page-item disabled"><span class="page-link">{% trans "Siguiente" %}</span></li>
+      {% endif %}
+    </ul>
+  </nav>
+  {% endif %}
+{% else %}
+  {% trans "No hay usuarios con estos filtros" as empty_title %}
+  {% trans "Ningún usuario coincide con la búsqueda o los filtros elegidos. Quite los filtros para ver todos los usuarios." as empty_text %}
+  {% trans "Limpiar filtros" as clear_label %}
+  {% url 'accounts:user_list' as clear_url %}
+  {% include "components/empty_state.html" with title=empty_title text=empty_text action_label=clear_label action_url=clear_url icon="people" only %}
+{% endif %}
+</div>
