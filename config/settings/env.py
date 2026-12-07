@@ -45,6 +45,9 @@ S3_REQUIRED_ENV_VARS: tuple[str, ...] = (
 
 LOG_FORMATS: tuple[str, ...] = ("json", "text")  # optional variable, spec 12.4
 
+SMTP_EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+CONSOLE_EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+
 POSTGRES_SCHEMES: tuple[str, ...] = ("postgres", "postgresql", "psql", "pgsql")
 REDIS_SCHEMES: tuple[str, ...] = ("redis", "rediss")
 MIN_SECRET_KEY_LENGTH = 50  # spec 14.2: "aleatoria, 50+ caracteres"
@@ -135,10 +138,15 @@ def production_errors(
     csrf_trusted_origins: Sequence[str],
     site_url: str,
     email_backend: str,
+    email_host: str,
     email_use_tls: bool,
     email_use_ssl: bool,
 ) -> list[str]:
-    """Extra rules that only apply to production (spec 14.2, RNF-05, SMTP con TLS in 7.1)."""
+    """Extra rules that only apply to production (spec 14.2, RNF-05, SMTP con TLS in 7.1).
+
+    ``email_host`` is the server as written in EMAIL_URL, without Django's ``localhost``
+    fallback: a production SMTP backend must name its server.
+    """
     errors: list[str] = []
     if len(secret_key) < MIN_SECRET_KEY_LENGTH:
         errors.append(f"SECRET_KEY debe tener al menos {MIN_SECRET_KEY_LENGTH} caracteres.")
@@ -148,11 +156,44 @@ def production_errors(
         errors.append("CSRF_TRUSTED_ORIGINS debe usar solo orígenes https:// en producción.")
     if not site_url.startswith("https://"):
         errors.append("SITE_URL debe usar https:// en producción.")
-    if email_backend != "django.core.mail.backends.smtp.EmailBackend":
+    if email_backend == CONSOLE_EMAIL_BACKEND:
+        errors.append(
+            "EMAIL_URL apunta a la consola (consolemail://): los correos completos, con sus "
+            "enlaces de activación, quedarían en los logs. Use smtp+tls:// o smtp+ssl:// en "
+            "producción."
+        )
+    elif email_backend != SMTP_EMAIL_BACKEND:
         errors.append("EMAIL_URL debe ser un SMTP real (smtp+tls:// o smtp+ssl://) en producción.")
-    elif not (email_use_tls or email_use_ssl):
-        errors.append("EMAIL_URL debe usar TLS (smtp+tls:// o smtp+ssl://) en producción.")
+    else:
+        if not email_host.strip():
+            errors.append(
+                "EMAIL_URL debe indicar el servidor SMTP "
+                "(smtp+tls://usuario:clave@servidor:587) en producción."
+            )
+        if not (email_use_tls or email_use_ssl):
+            errors.append("EMAIL_URL debe usar TLS (smtp+tls:// o smtp+ssl://) en producción.")
     return errors
+
+
+def development_email_warning(email_backend: str) -> str | None:
+    """Startup notice for dev when outgoing mail does not go through SMTP (e.g. Mailpit).
+
+    With the console backend Django writes every email, activation links included, to the
+    output of the web and worker processes.
+    """
+    if email_backend == SMTP_EMAIL_BACKEND:
+        return None
+    if email_backend == CONSOLE_EMAIL_BACKEND:
+        detail = (
+            "EMAIL_URL=consolemail://: los correos NO se envían; se escriben completos en la "
+            "consola del proceso (web y worker), con sus enlaces de activación."
+        )
+    else:
+        detail = f"EMAIL_URL no usa SMTP ({email_backend}): los correos NO se envían."
+    return (
+        f"AVISO (correo saliente): {detail} Para recibirlos en Mailpit "
+        "(http://localhost:8025), defina EMAIL_URL=smtp://mailpit:1025 en .env."
+    )
 
 
 def format_production_errors(errors: Sequence[str]) -> str:

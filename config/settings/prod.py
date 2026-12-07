@@ -19,6 +19,8 @@ _errors = production_errors(
     csrf_trusted_origins=CSRF_TRUSTED_ORIGINS,
     site_url=SITE_URL,
     email_backend=EMAIL_BACKEND,
+    # The server as written in EMAIL_URL (base.py falls back to "localhost" when it is absent).
+    email_host=env.email_url("EMAIL_URL").get("EMAIL_HOST") or "",
     email_use_tls=EMAIL_USE_TLS,
     email_use_ssl=EMAIL_USE_SSL,
 )

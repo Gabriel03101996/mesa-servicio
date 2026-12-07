@@ -24,6 +24,7 @@ from config.settings.env import (
     REQUIRED_ENV_VARS,
     S3_REQUIRED_ENV_VARS,
     collect_env_problems,
+    development_email_warning,
     production_errors,
     validate_env,
 )
@@ -245,6 +246,7 @@ def prod_kwargs(**overrides: object) -> dict[str, object]:
         "csrf_trusted_origins": ["https://mesa.empresa.com.co"],
         "site_url": "https://mesa.empresa.com.co",
         "email_backend": "django.core.mail.backends.smtp.EmailBackend",
+        "email_host": "smtp.empresa.com.co",
         "email_use_tls": True,
         "email_use_ssl": False,
     }
@@ -266,6 +268,8 @@ def test_rnf05_production_accepts_a_secure_configuration() -> None:
         ({"site_url": "http://mesa.empresa.com.co"}, "SITE_URL"),
         ({"email_backend": "django.core.mail.backends.console.EmailBackend"}, "EMAIL_URL"),
         ({"email_use_tls": False, "email_use_ssl": False}, "EMAIL_URL"),
+        ({"email_host": ""}, "EMAIL_URL debe indicar el servidor SMTP"),
+        ({"email_backend": "django.core.mail.backends.locmem.EmailBackend"}, "EMAIL_URL"),
     ],
 )
 def test_rnf05_production_rejects_insecure_values(
@@ -282,6 +286,83 @@ def test_rnf05_production_refuses_to_start_with_insecure_values() -> None:
     result = import_settings(valid_env(SECRET_KEY="short"), "config.settings.prod")
     assert result.returncode != 0
     assert "SECRET_KEY debe tener al menos" in result.stderr
+
+
+def test_rnf05_production_rejects_console_email_with_a_clear_reason() -> None:
+    """T30: the console backend would write activation links to the logs."""
+    kwargs = prod_kwargs(email_backend="django.core.mail.backends.console.EmailBackend")
+    errors = production_errors(**kwargs)  # type: ignore[arg-type]
+    assert errors == [
+        "EMAIL_URL apunta a la consola (consolemail://): los correos completos, con sus "
+        "enlaces de activación, quedarían en los logs. Use smtp+tls:// o smtp+ssl:// en "
+        "producción."
+    ]
+
+
+@pytest.mark.parametrize(
+    ("email_url", "expected"),
+    [
+        ("consolemail://", "EMAIL_URL apunta a la consola"),
+        ("smtp+tls://", "EMAIL_URL debe indicar el servidor SMTP"),
+        ("smtp+tls://usuario:clave@:587", "EMAIL_URL debe indicar el servidor SMTP"),
+        ("smtp://smtp.empresa.com.co:25", "EMAIL_URL debe usar TLS"),
+    ],
+)
+def test_rnf05_production_refuses_to_start_without_a_configured_smtp(
+    email_url: str, expected: str
+) -> None:
+    """T30 / spec 7.1, 14.2: production starts only with a real SMTP server over TLS."""
+    result = import_settings(valid_env(EMAIL_URL=email_url), "config.settings.prod")
+    assert result.returncode != 0
+    assert "ImproperlyConfigured" in result.stderr
+    assert expected in result.stderr
+
+
+def test_rnf05_production_starts_with_smtp_over_ssl() -> None:
+    env = valid_env(EMAIL_URL="smtp+ssl://usuario:clave@smtp.empresa.com.co:465")
+    result = import_settings(env, "config.settings.prod")
+    assert result.returncode == 0, result.stderr
+
+
+def test_spec14_2_dev_warns_at_startup_when_email_goes_to_the_console() -> None:
+    """T30: dev starts, but says clearly that emails (and their links) go to the console."""
+    result = import_settings(valid_env(EMAIL_URL="consolemail://"), "config.settings.dev")
+    assert result.returncode == 0, result.stderr
+    assert "AVISO (correo saliente)" in result.stderr
+    assert "consolemail://" in result.stderr
+    assert "EMAIL_URL=smtp://mailpit:1025" in result.stderr
+
+
+def test_spec14_2_dev_with_smtp_starts_without_email_warning() -> None:
+    result = import_settings(valid_env(EMAIL_URL="smtp://mailpit:1025"), "config.settings.dev")
+    assert result.returncode == 0, result.stderr
+    assert "AVISO (correo saliente)" not in result.stderr
+
+
+def test_spec14_2_dev_still_refuses_to_start_without_email_url() -> None:
+    """Spec 14.2: EMAIL_URL stays mandatory in dev too; there is no silent console fallback."""
+    env = valid_env()
+    del env["EMAIL_URL"]
+    result = import_settings(env, "config.settings.dev")
+    assert result.returncode != 0
+    assert "EMAIL_URL" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("backend", "expected"),
+    [
+        ("django.core.mail.backends.smtp.EmailBackend", None),
+        ("django.core.mail.backends.console.EmailBackend", "se escriben completos en la consola"),
+        ("django.core.mail.backends.locmem.EmailBackend", "no usa SMTP"),
+    ],
+)
+def test_spec14_2_development_email_warning(backend: str, expected: str | None) -> None:
+    warning = development_email_warning(backend)
+    if expected is None:
+        assert warning is None
+    else:
+        assert warning is not None
+        assert expected in warning
 
 
 def test_rnf05_prod_settings_pass_check_deploy() -> None:
