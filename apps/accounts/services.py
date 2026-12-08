@@ -1,4 +1,4 @@
-"""Accounts write services: users and their single role (USR-01, USR-02; spec 3, 8.2, 12.5).
+"""Accounts write services: users, their single role and status (USR-01..03; spec 3, 8.2, 12.5).
 
 ``User.role``, ``User.entity`` and ``User.consult_entities`` are written only here. The
 role's Django group and ``is_staff`` follow the role, so the admin permissions of
@@ -20,7 +20,7 @@ from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
 from apps.accounts.models import User, UserManager
-from apps.accounts.rules import CREATE_USER, EDIT_USER
+from apps.accounts.rules import CREATE_USER, DEACTIVATE_USER, EDIT_USER
 from apps.accounts.selectors import is_pending_activation
 from apps.accounts.tasks import send_activation_email
 from apps.contracts.models import Entity
@@ -90,6 +90,16 @@ def _snapshot(role: str, entity_id: int | None, consult_ids: Iterable[int]) -> d
     return {"role": role, "entity": entity_id, "consult_entities": sorted(consult_ids)}
 
 
+def _lock_active_admins() -> None:
+    """Lock the active Administradores so two concurrent changes cannot both pass the
+    last-Administrador check (spec 3)."""
+    list(
+        User.objects.select_for_update()
+        .filter(role=Role.ADMINISTRADOR, is_active=True)
+        .values_list("pk", flat=True)
+    )
+
+
 @transaction.atomic
 def assign_role(
     user: User,
@@ -108,12 +118,7 @@ def assign_role(
         raise BusinessRuleViolation(
             gettext("No puede cambiar su propio rol."), code="own_role_change"
         )
-    # Lock the active Administradores too, so two demotions cannot both pass the check.
-    list(
-        User.objects.select_for_update()
-        .filter(role=Role.ADMINISTRADOR, is_active=True)
-        .values_list("pk", flat=True)
-    )
+    _lock_active_admins()
     locked = User.objects.select_for_update().get(pk=user.pk)
     entity, consult = validate_role_data(role, entity, consult_entities)
 
@@ -314,4 +319,73 @@ def activate_user(user: User, password: str) -> User:
         raise BusinessRuleViolation(str(INVALID_LINK_MESSAGE), code="not_pending")
     locked.set_password(password)
     locked.save(update_fields=["password"])
+    return locked
+
+
+@transaction.atomic
+def deactivate_user(user: User, by: User, reason: str = "") -> User:
+    """USR-03: deactivate ``user`` on behalf of the Administrador ``by``; audited with the reason.
+
+    Rejected for one's own account, for superusers (managed only outside the application)
+    and for the last active Administrador (spec 3). Deactivating an inactive user changes
+    nothing and writes nothing.
+
+    Sessions: they live in the cache (SESSION_ENGINE) and cannot be listed per user, so they
+    are closed by authentication itself: ``ModelBackend.get_user`` rejects inactive users,
+    the next request is anonymous and ``login_required`` sends it to the login page.
+
+    A user still pending activation gets a fresh unusable password, so activation links
+    issued before the deactivation stop working; after a reactivation the Administrador
+    sends a new one ("Reenviar enlace").
+    """
+    ensure_can(by, DEACTIVATE_USER)
+    if by.pk == user.pk:
+        raise BusinessRuleViolation(
+            gettext("No puede desactivar su propia cuenta."), code="self_deactivation"
+        )
+    _lock_active_admins()
+    locked = User.objects.select_for_update().get(pk=user.pk)
+    if locked.is_superuser:
+        raise BusinessRuleViolation(
+            gettext("Los superusuarios no se desactivan desde la aplicación."),
+            code="superuser",
+        )
+    if not locked.is_active:
+        return locked
+    if (
+        locked.role == Role.ADMINISTRADOR
+        and not User.objects.filter(role=Role.ADMINISTRADOR, is_active=True)
+        .exclude(pk=locked.pk)
+        .exists()
+    ):
+        raise BusinessRuleViolation(
+            gettext("No se puede desactivar al último Administrador activo."),
+            code="last_admin",
+        )
+
+    update_fields = ["is_active"]
+    if is_pending_activation(locked):
+        locked.set_unusable_password()
+        update_fields.append("password")
+    locked.is_active = False
+    locked.save(update_fields=update_fields)
+    record_event(AuditAction.USER_DEACTIVATED, actor=by, obj=locked, detail={"reason": reason})
+    # TKT-03: return the user's open tickets to their group queue and notify the Coordinador.
+    return locked
+
+
+@transaction.atomic
+def reactivate_user(user: User, by: User, reason: str = "") -> User:
+    """USR-03: reactivate ``user`` on behalf of the Administrador ``by``; audited.
+
+    The status is derived (``selectors.user_status``): a user who never chose a password
+    comes back as "Pendiente de activación". Reactivating an active user writes nothing.
+    """
+    ensure_can(by, DEACTIVATE_USER)
+    locked = User.objects.select_for_update().get(pk=user.pk)
+    if locked.is_active:
+        return locked
+    locked.is_active = True
+    locked.save(update_fields=["is_active"])
+    record_event(AuditAction.USER_REACTIVATED, actor=by, obj=locked, detail={"reason": reason})
     return locked

@@ -13,4 +13,7 @@ urlpatterns: list[URLPattern] = [
         views.user_resend_activation,
         name="user_resend_activation",
     ),  # USR-01
+    path("usuarios/<int:pk>/fila/", views.user_row, name="user_row"),  # USR-03
+    path("usuarios/<int:pk>/desactivar/", views.user_deactivate, name="user_deactivate"),  # USR-03
+    path("usuarios/<int:pk>/reactivar/", views.user_reactivate, name="user_reactivate"),  # USR-03
 ]

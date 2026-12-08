@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Ingresar" %} · {{ block.super }}{% endblock %}
+{% block content %}
+<div class="sd-form-narrow mx-auto">
+  <h1 class="sd-page-title mb-3">{% trans "Ingresar" %}</h1>
+  {# USR-04: the same error whether or not the email has an account (LoginForm). #}
+  <form method="post" action="{% url 'login' %}" novalidate>
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+      {% for error in form.non_field_errors %}
+        {% include "components/message.html" with level="error" text=error only %}
+      {% endfor %}
+    {% endif %}
+    {% include "accounts/_field.html" with field=form.username %}
+    {% include "accounts/_field.html" with field=form.password %}
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    <div class="d-flex align-items-center justify-content-between gap-3 flex-wrap">
+      {% trans "Ingresar" as submit_label %}
+      {% include "components/button.html" with label=submit_label icon="box-arrow-in-right" only %}
+      {# USR-05 gives this link its destination. #}
+      <a href="#">{% trans "¿Olvidó su contraseña?" %}</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

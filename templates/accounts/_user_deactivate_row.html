@@ -1,0 +1,6 @@
+{% load i18n %}{# USR-03: the htmx confirmation replaces the user's row in the table (accounts.views.user_deactivate). #}
+<tr data-user-row id="usuario-{{ target.pk }}">
+  <td colspan="6">
+    {% include "accounts/_deactivate_form.html" with htmx=True %}
+  </td>
+</tr>

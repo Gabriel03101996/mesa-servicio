@@ -128,8 +128,10 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
-# Temporary: USR-04 replaces this with the application's own login page.
-LOGIN_URL = "admin:login"
+# USR-04: the application's own login; the /admin/ panel keeps its own.
+LOGIN_URL = "/ingresar/"
+LOGIN_REDIRECT_URL = "/"
+LOGOUT_REDIRECT_URL = "/ingresar/"
 
 # --- Messages ------------------------------------------------------------------------------
 # Bootstrap names the error style "danger".

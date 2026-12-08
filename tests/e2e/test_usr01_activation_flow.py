@@ -125,13 +125,13 @@ def test_usr01_create_user_read_email_activate_and_log_in(
     page.fill("#id_new_password1", NEW_PASSWORD)
     page.fill("#id_new_password2", NEW_PASSWORD)
     page.get_by_role("button", name="Activar cuenta").click()
-    expect(page).to_have_url(re.compile(r"/admin/login/"))
+    expect(page).to_have_url(f"{live_server.url}/ingresar/")
+    expect(page.locator(".sd-messages")).to_contain_text("Su cuenta está activa")
 
-    # 4. ...and logs in with the new password.
-    page.goto(f"{live_server.url}/")
+    # 4. ...and logs in with the new password on the application's login (USR-04).
     page.fill("#id_username", email)
     page.fill("#id_password", NEW_PASSWORD)
-    page.click("input[type=submit]")
+    page.get_by_role("button", name="Ingresar").click()
     expect(page).to_have_url(f"{live_server.url}/")
     expect(page.locator(".sd-topbar .dropdown-toggle")).to_contain_text("Carla Coordinadora")
 

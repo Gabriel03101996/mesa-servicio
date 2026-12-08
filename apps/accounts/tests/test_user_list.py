@@ -93,7 +93,7 @@ def test_usr06_other_roles_get_403(client: Client, role: Role) -> None:
 def test_usr06_anonymous_redirects_to_login(client: Client) -> None:
     response = client.get(URL)
     assert response.status_code == 302
-    assert response["Location"].startswith(reverse("admin:login"))
+    assert response["Location"].startswith(reverse("login"))
 
 
 @pytest.mark.parametrize(

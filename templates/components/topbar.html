@@ -34,7 +34,7 @@
         <li><hr class="dropdown-divider"></li>
         <li>
           {# Django 5 logs out only by POST. #}
-          <form method="post" action="{% url 'admin:logout' %}">
+          <form method="post" action="{% url 'logout' %}">
             {% csrf_token %}
             <button type="submit" class="dropdown-item">{% trans "Cerrar sesión" %}</button>
           </form>

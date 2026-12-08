@@ -90,7 +90,7 @@ def parse(html: str) -> PageParser:
 def test_fnd06_home_redirects_anonymous_user_to_login(client: Client) -> None:
     response = client.get("/")
     assert response.status_code == 302
-    assert response["Location"] == "/admin/login/?next=/"
+    assert response["Location"] == "/ingresar/?next=/"
 
 
 def test_fnd06_home_renders_base_for_authenticated_user(logged_client: Client) -> None:

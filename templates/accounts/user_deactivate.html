@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Desactivar usuario" %} · {{ block.super }}{% endblock %}
+{% block content %}
+{# USR-03: confirmation page used without JavaScript; with htmx the same form opens in the table row. #}
+<h1 class="sd-page-title mb-3">{% blocktrans with name=target.full_name %}Desactivar usuario: {{ name }}{% endblocktrans %}</h1>
+<div class="sd-form-narrow">
+  {% include "accounts/_deactivate_form.html" with htmx=False %}
+</div>
+{% endblock %}

@@ -1,0 +1,22 @@
+{% load i18n %}{% comment %}
+USR-03: deactivation confirmation, shared by the page (no JavaScript) and the htmx table row.
+Parameters: target (the user), form (DeactivateUserForm), next ("list" or "edit"), htmx (bool).
+With htmx the form targets the row's error slot: a 422 business message lands there and a
+successful response replaces the whole row (HX-Retarget).
+{% endcomment %}
+<form method="post" action="{% url 'accounts:user_deactivate' target.pk %}"{% if htmx %} hx-post="{% url 'accounts:user_deactivate' target.pk %}" hx-target="#usuario-{{ target.pk }}-error" hx-swap="innerHTML"{% endif %}>
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ next }}">
+  <p class="mb-2">{% blocktrans with name=target.full_name %}¿Desactivar a <strong>{{ name }}</strong>? No podrá iniciar sesión y se cerrarán sus sesiones abiertas. Puede reactivarlo después.{% endblocktrans %}</p>
+  <div class="mb-2">
+    <label class="form-label" for="{{ form.reason.id_for_label }}">{{ form.reason.label }}</label>
+    {{ form.reason }}
+    {% for error in form.reason.errors %}<div class="text-danger small mt-1"><i class="bi bi-exclamation-circle" aria-hidden="true"></i> {{ error }}</div>{% endfor %}
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <button type="submit" class="btn btn-danger d-inline-flex align-items-center gap-2"><i class="bi bi-person-slash" aria-hidden="true"></i><span>{% trans "Desactivar" %}</span></button>
+    {% if next == "edit" %}{% url 'accounts:user_edit' target.pk as cancel_url %}{% else %}{% url 'accounts:user_list' as cancel_url %}{% endif %}
+    <a class="btn btn-outline-secondary" href="{{ cancel_url }}"{% if htmx %} hx-get="{% url 'accounts:user_row' target.pk %}" hx-target="#usuario-{{ target.pk }}" hx-swap="outerHTML"{% endif %}>{% trans "Cancelar" %}</a>
+  </div>
+  {% if htmx %}<div id="usuario-{{ target.pk }}-error" class="mt-2"></div>{% endif %}
+</form>

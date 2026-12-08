@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from django import forms
-from django.contrib.auth.forms import BaseUserCreationForm, SetPasswordForm
+from django.contrib.auth.forms import AuthenticationForm, BaseUserCreationForm, SetPasswordForm
 from django.contrib.auth.forms import UserChangeForm as BaseUserChangeForm
 from django.core.exceptions import ValidationError
 from django.db.models import Q
@@ -172,6 +172,43 @@ class ActivationForm(SetPasswordForm):
             field.widget.attrs["class"] = "form-control"
 
 
+# USR-04: one message for an unknown email, a wrong password and an inactive or pending
+# account, so the login never tells whether an email address has an account.
+INVALID_LOGIN_MESSAGE = _("El correo o la contraseña no son correctos.")
+
+
+class LoginForm(AuthenticationForm):
+    """USR-04: sign in with email and password (Django's ModelBackend).
+
+    The backend already refuses deactivated users and users pending activation (their
+    password is unusable), so every failure ends in the same ``invalid_login`` message.
+    """
+
+    username = forms.EmailField(
+        label=_("Correo electrónico"),
+        max_length=254,
+        widget=forms.EmailInput(
+            attrs={"class": "form-control", "autocomplete": "email", "autofocus": True}
+        ),
+    )
+    password = forms.CharField(
+        label=_("Contraseña"),
+        strip=False,
+        widget=forms.PasswordInput(
+            attrs={"class": "form-control", "autocomplete": "current-password"}
+        ),
+    )
+
+    error_messages: ClassVar[dict[str, Any]] = {  # type: ignore[misc]
+        "invalid_login": INVALID_LOGIN_MESSAGE,
+        "inactive": INVALID_LOGIN_MESSAGE,
+    }
+
+    def clean_username(self) -> str:
+        """Emails are stored lower-cased (USR-01); the lookup of the backend is exact."""
+        return UserManager.normalize_email(self.cleaned_data["username"])
+
+
 class UserFilterForm(forms.Form):
     """USR-06: search and filters of the user list; they travel in the query string."""
 
@@ -229,3 +266,14 @@ class UserFilterForm(forms.Form):
         entity = data.get("entity")
         params["entity"] = str(entity.pk) if entity is not None else ""
         return {name: str(value) for name, value in params.items() if value}
+
+
+class DeactivateUserForm(forms.Form):
+    """USR-03: optional reason for the deactivation, kept in the audit log (spec 12.5)."""
+
+    reason = forms.CharField(
+        label=_("Motivo (opcional)"),
+        required=False,
+        max_length=500,
+        widget=forms.Textarea(attrs={"rows": 2, "class": "form-control"}),
+    )

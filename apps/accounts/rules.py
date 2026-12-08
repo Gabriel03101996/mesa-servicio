@@ -9,6 +9,7 @@ from apps.core.permissions import Role, UserLike, has_role, register_rule
 LIST_USERS = "accounts.list_users"
 CREATE_USER = "accounts.create_user"
 EDIT_USER = "accounts.edit_user"
+DEACTIVATE_USER = "accounts.deactivate_user"
 
 
 def can_list_users(user: UserLike, obj: Any = None) -> bool:
@@ -26,7 +27,13 @@ def can_edit_user(user: UserLike, obj: Any = None) -> bool:
     return has_role(user, Role.ADMINISTRADOR)
 
 
+def can_deactivate_user(user: UserLike, obj: Any = None) -> bool:
+    """USR-03: only the Administrador deactivates and reactivates users (D of spec 3)."""
+    return has_role(user, Role.ADMINISTRADOR)
+
+
 def register_rules() -> None:
     register_rule(LIST_USERS, can_list_users)
     register_rule(CREATE_USER, can_create_user)
     register_rule(EDIT_USER, can_edit_user)
+    register_rule(DEACTIVATE_USER, can_deactivate_user)

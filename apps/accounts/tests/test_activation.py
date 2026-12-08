@@ -63,7 +63,7 @@ def test_usr01_activation_succeeds(client: Client) -> None:
 
     response = activate(client, path)
     assert response.status_code == 302
-    assert response["Location"] == "/admin/login/"
+    assert response["Location"] == "/ingresar/"
     user.refresh_from_db()
     assert user.check_password(PASSWORD)
     assert user.has_usable_password()

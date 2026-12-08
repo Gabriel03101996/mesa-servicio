@@ -1,4 +1,4 @@
-"""FND-06 end to end: login, menu by role and collapsible sidebar (spec 6.2)."""
+"""FND-06 end to end: login (USR-04), menu by role and collapsible sidebar (spec 6.2)."""
 
 from __future__ import annotations
 
@@ -18,21 +18,28 @@ NAV = "[data-nav-item]"
 NEW_TICKET = "[data-new-ticket]"
 
 
-def test_fnd06_login_with_admin_form_lands_on_home(
+def test_fnd06_usr04_login_and_logout_from_user_menu(
     page: Page, live_server: LiveServer, make_role_user: Callable[..., Any]
 ) -> None:
-    """Temporary login through the admin form (LOGIN_URL until USR-04)."""
-    user = make_role_user(Role.ADMINISTRADOR, is_staff=True)
+    """USR-04: an Agente (refused by the old admin login) signs in at /ingresar/ and out."""
+    user = make_role_user(Role.AGENTE)
 
     page.goto(f"{live_server.url}/")
-    expect(page).to_have_url(f"{live_server.url}/admin/login/?next=/")
+    expect(page).to_have_url(f"{live_server.url}/ingresar/?next=/")
     page.fill("#id_username", user.email)
     page.fill("#id_password", PASSWORD)
-    page.click("input[type=submit]")
+    page.get_by_role("button", name="Ingresar").click()
 
     expect(page).to_have_url(f"{live_server.url}/")
     expect(page.get_by_role("heading", level=1)).to_have_text("Inicio")
-    expect(page.locator(".sd-topbar .dropdown-toggle")).to_contain_text(user.full_name)
+    menu = page.locator(".sd-topbar .dropdown-toggle")
+    expect(menu).to_contain_text(user.full_name)
+
+    menu.click()
+    page.get_by_role("button", name="Cerrar sesión").click()
+    expect(page).to_have_url(f"{live_server.url}/ingresar/")
+    page.goto(f"{live_server.url}/")
+    expect(page).to_have_url(f"{live_server.url}/ingresar/?next=/")
 
 
 def test_fnd06_agent_menu(

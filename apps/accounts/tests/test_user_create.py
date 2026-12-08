@@ -12,6 +12,7 @@ from django.core import mail
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.test import Client
+from django.urls import reverse
 
 from apps.accounts.models import User
 from apps.accounts.services import create_user
@@ -110,7 +111,7 @@ def test_usr01_other_roles_cannot_create(
 def test_usr01_anonymous_is_sent_to_login(client: Client) -> None:
     response = client.get(URL)
     assert response.status_code == 302
-    assert "/admin/login/" in response["Location"]
+    assert response["Location"].startswith(reverse("login"))
 
 
 def test_usr01_duplicate_email_is_rejected(

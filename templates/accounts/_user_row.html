@@ -1,0 +1,30 @@
+{% load i18n %}{# USR-06, USR-03: one row of the user table; returned alone to htmx after a status change (accounts.views). #}
+<tr data-user-row id="usuario-{{ u.pk }}">
+  <td>{{ u.full_name }}</td>
+  <td>{{ u.email }}</td>
+  <td>{% if u.role %}{{ u.get_role_display }}{% elif u.is_superuser %}{% trans "Superusuario" %}{% else %}—{% endif %}</td>
+  <td>{% if u.entity %}{{ u.entity.name }}{% else %}{% for e in u.consult_entities.all %}{{ e.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}{% endif %}</td>
+  {# USR-01: pending = active account without a usable password yet (selectors.UserStatus). #}
+  <td>{% if not u.is_active %}<span class="sd-badge sd-badge--inactive"><i class="bi bi-slash-circle" aria-hidden="true"></i>{% trans "Desactivado" %}</span>{% elif not u.has_usable_password %}<span class="sd-badge sd-badge--pending"><i class="bi bi-hourglass-split" aria-hidden="true"></i>{% trans "Pendiente de activación" %}</span>{% else %}<span class="sd-badge sd-badge--active"><i class="bi bi-check-circle" aria-hidden="true"></i>{% trans "Activo" %}</span>{% endif %}</td>
+  {% if can_edit %}
+  <td class="text-end text-nowrap">
+    <a class="btn btn-sm btn-outline-secondary" href="{% url 'accounts:user_edit' u.pk %}"><i class="bi bi-pencil" aria-hidden="true"></i> {% trans "Editar" %}<span class="visually-hidden"> {{ u.full_name }}</span></a>
+    {% if u.is_active and not u.has_usable_password %}
+    <form method="post" action="{% url 'accounts:user_resend_activation' u.pk %}" class="d-inline">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-sm btn-outline-secondary"><i class="bi bi-envelope" aria-hidden="true"></i> {% trans "Reenviar enlace" %}<span class="visually-hidden"> {{ u.full_name }}</span></button>
+    </form>
+    {% endif %}
+    {# USR-03: never for one's own account nor for superusers (services.deactivate_user). #}
+    {% if can_deactivate and u.is_active and not u.is_superuser and u.pk != user.pk %}
+    <a class="btn btn-sm btn-outline-danger" href="{% url 'accounts:user_deactivate' u.pk %}" hx-get="{% url 'accounts:user_deactivate' u.pk %}" hx-target="closest tr" hx-swap="outerHTML"><i class="bi bi-person-slash" aria-hidden="true"></i> {% trans "Desactivar" %}<span class="visually-hidden"> {{ u.full_name }}</span></a>
+    {% elif can_deactivate and not u.is_active %}
+    <form method="post" action="{% url 'accounts:user_reactivate' u.pk %}" class="d-inline" hx-post="{% url 'accounts:user_reactivate' u.pk %}" hx-target="#usuario-{{ u.pk }}-error" hx-swap="innerHTML">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-sm btn-outline-secondary"><i class="bi bi-person-check" aria-hidden="true"></i> {% trans "Reactivar" %}<span class="visually-hidden"> {{ u.full_name }}</span></button>
+    </form>
+    {% endif %}
+    <div id="usuario-{{ u.pk }}-error" class="text-start text-wrap"></div>
+  </td>
+  {% endif %}
+</tr>
