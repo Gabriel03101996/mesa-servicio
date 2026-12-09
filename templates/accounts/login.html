@@ -18,8 +18,7 @@
     <div class="d-flex align-items-center justify-content-between gap-3 flex-wrap">
       {% trans "Ingresar" as submit_label %}
       {% include "components/button.html" with label=submit_label icon="box-arrow-in-right" only %}
-      {# USR-05 gives this link its destination. #}
-      <a href="#">{% trans "¿Olvidó su contraseña?" %}</a>
+      <a href="{% url 'password_reset' %}">{% trans "¿Olvidó su contraseña?" %}</a>
     </div>
   </form>
 </div>

@@ -132,6 +132,9 @@ AUTH_PASSWORD_VALIDATORS = [
 LOGIN_URL = "/ingresar/"
 LOGIN_REDIRECT_URL = "/"
 LOGOUT_REDIRECT_URL = "/ingresar/"
+# USR-05: a password reset link is valid 1 hour (the activation link keeps its own 48 h,
+# apps.accounts.tokens.ACTIVATION_TIMEOUT).
+PASSWORD_RESET_TIMEOUT = 60 * 60
 
 # --- Messages ------------------------------------------------------------------------------
 # Bootstrap names the error style "danger".
@@ -267,6 +270,7 @@ CELERY_TASK_QUEUES = (
 CELERY_TASK_DEFAULT_ROUTING_KEY = "default"
 CELERY_TASK_ROUTES = {
     "apps.accounts.tasks.send_activation_email": {"queue": "mail"},  # USR-01
+    "apps.accounts.tasks.send_password_reset_email": {"queue": "mail"},  # USR-05
     "apps.mailintake.tasks.*": {"queue": "mail"},
     "apps.reports.tasks.*": {"queue": "reports"},
 }

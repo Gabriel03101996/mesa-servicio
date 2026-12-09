@@ -4,7 +4,15 @@ from django.conf import settings
 from django.contrib import admin
 from django.urls import URLPattern, URLResolver, include, path
 
-from apps.accounts.views import SignInView, activate, sign_out
+from apps.accounts.views import (
+    SignInView,
+    activate,
+    password_reset,
+    password_reset_complete,
+    password_reset_confirm,
+    password_reset_done,
+    sign_out,
+)
 from apps.core.error_views import preview_error
 from apps.core.views import component_catalog
 
@@ -21,6 +29,15 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("administracion/", include("apps.accounts.urls")),
     # USR-01: public page of the activation link emailed to a new user.
     path("activar/<str:uidb64>/<str:token>/", activate, name="activate"),
+    # USR-05: public password reset (link valid 1 hour, single use).
+    path("recuperar/", password_reset, name="password_reset"),
+    path("recuperar/enviado/", password_reset_done, name="password_reset_done"),
+    path("recuperar/listo/", password_reset_complete, name="password_reset_complete"),
+    path(
+        "recuperar/<str:uidb64>/<str:token>/",
+        password_reset_confirm,
+        name="password_reset_confirm",
+    ),
     path("", include("apps.dashboard.urls")),
 ]
 

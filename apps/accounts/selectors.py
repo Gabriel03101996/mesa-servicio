@@ -10,7 +10,7 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.contracts.models import Entity
 
-from .models import User
+from .models import User, UserManager
 
 
 class UserStatus(models.TextChoices):
@@ -41,6 +41,20 @@ def user_status(user: User) -> UserStatus:
 
 def is_pending_activation(user: User) -> bool:
     return user_status(user) == UserStatus.PENDING
+
+
+def is_reset_eligible(user: User) -> bool:
+    """USR-05: whether ``user`` may receive and use a password reset link.
+
+    Active users with a password and users still pending activation may; deactivated users
+    and superusers without a usable password (managed outside the application) may not.
+    """
+    return user.is_active and (user.has_usable_password() or not user.is_superuser)
+
+
+def find_user_by_email(email: str) -> User | None:
+    """The user with ``email``, ignoring case (emails are unique without case, USR-01)."""
+    return User.objects.filter(email__iexact=UserManager.normalize_email(email)).first()
 
 
 def list_users(
@@ -78,7 +92,7 @@ def list_users(
 
 
 def user_from_uidb64(uidb64: str) -> User | None:
-    """The user encoded in an activation link, or None for any malformed or unknown id."""
+    """The user of an activation or reset link, or None for any malformed or unknown id."""
     try:
         pk = int(urlsafe_base64_decode(uidb64).decode())
     except (ValueError, TypeError, OverflowError, UnicodeDecodeError):

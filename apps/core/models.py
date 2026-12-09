@@ -53,6 +53,11 @@ class AuditAction(models.TextChoices):
     ACTIVATION_LINK_RESENT = "activation_link_resent", _("Reenvío de enlace de activación")
     USER_DEACTIVATED = "user_deactivated", _("Desactivación de usuario")
     USER_REACTIVATED = "user_reactivated", _("Reactivación de usuario")
+    PASSWORD_RESET_REQUESTED = (
+        "password_reset_requested",
+        _("Solicitud de restablecimiento de contraseña"),
+    )
+    PASSWORD_RESET_COMPLETED = "password_reset_completed", _("Restablecimiento de contraseña")
     CONFIG_CHANGED = "config_changed", _("Cambio de configuración")
     REPORT_EXPORTED = "report_exported", _("Exportación de reporte")
     ATTACHMENT_DOWNLOADED = "attachment_downloaded", _("Descarga de anexo")

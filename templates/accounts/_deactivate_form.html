@@ -7,6 +7,9 @@ successful response replaces the whole row (HX-Retarget).
 <form method="post" action="{% url 'accounts:user_deactivate' target.pk %}"{% if htmx %} hx-post="{% url 'accounts:user_deactivate' target.pk %}" hx-target="#usuario-{{ target.pk }}-error" hx-swap="innerHTML"{% endif %}>
   {% csrf_token %}
   <input type="hidden" name="next" value="{{ next }}">
+  {% for error in form.non_field_errors %}
+    {% include "components/message.html" with level="error" text=error only %}
+  {% endfor %}
   <p class="mb-2">{% blocktrans with name=target.full_name %}¿Desactivar a <strong>{{ name }}</strong>? No podrá iniciar sesión y se cerrarán sus sesiones abiertas. Puede reactivarlo después.{% endblocktrans %}</p>
   <div class="mb-2">
     <label class="form-label" for="{{ form.reason.id_for_label }}">{{ form.reason.label }}</label>

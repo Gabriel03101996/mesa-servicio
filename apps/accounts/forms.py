@@ -172,6 +172,22 @@ class ActivationForm(SetPasswordForm):
             field.widget.attrs["class"] = "form-control"
 
 
+class PasswordResetRequestForm(forms.Form):
+    """USR-05: the email that should receive a password reset link."""
+
+    email = forms.EmailField(
+        label=_("Correo electrónico"),
+        max_length=254,
+        widget=forms.EmailInput(
+            attrs={"class": "form-control", "autocomplete": "email", "autofocus": True}
+        ),
+    )
+
+
+class PasswordResetSetForm(ActivationForm):
+    """USR-05, USR-04: the new password chosen through a reset link (same rules as activation)."""
+
+
 # USR-04: one message for an unknown email, a wrong password and an inactive or pending
 # account, so the login never tells whether an email address has an account.
 INVALID_LOGIN_MESSAGE = _("El correo o la contraseña no son correctos.")

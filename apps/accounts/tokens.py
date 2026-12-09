@@ -1,4 +1,4 @@
-"""Activation link tokens (USR-01): valid 48 hours, single use.
+"""Activation (USR-01, 48 hours) and password reset (USR-05, 1 hour) link tokens, single use.
 
 Built on Django's ``PasswordResetTokenGenerator`` with its own salt, so a password reset token
 (USR-05) is never accepted as an activation token and the other way round. The hash covers the
@@ -14,6 +14,8 @@ from typing import Any
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.utils.crypto import constant_time_compare
 from django.utils.http import base36_to_int
+
+from apps.accounts.selectors import is_reset_eligible
 
 ACTIVATION_TIMEOUT = timedelta(hours=48)  # USR-01
 
@@ -44,3 +46,23 @@ class ActivationTokenGenerator(PasswordResetTokenGenerator):
 
 
 activation_token_generator = ActivationTokenGenerator()
+
+
+class PasswordResetLinkTokenGenerator(PasswordResetTokenGenerator):
+    """USR-05: password reset links, valid ``settings.PASSWORD_RESET_TIMEOUT`` (1 hour).
+
+    Single use: the hash covers the password and ``last_login``, so choosing a new password
+    invalidates the link. Its own salt keeps it apart from the activation token. The user must
+    still be eligible (``selectors.is_reset_eligible``): deactivating an active user does not
+    change the password, so the hash alone would let a deactivated user reset it.
+    """
+
+    key_salt = "apps.accounts.tokens.PasswordResetLinkTokenGenerator"
+
+    def check_token(self, user: Any, token: str | None) -> bool:
+        if not user or not is_reset_eligible(user):
+            return False
+        return super().check_token(user, token)
+
+
+password_reset_token_generator = PasswordResetLinkTokenGenerator()
