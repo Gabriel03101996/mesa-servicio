@@ -16,13 +16,15 @@ from typing import Any
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.http import HttpRequest
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
 from apps.accounts.models import User, UserManager
 from apps.accounts.rules import CREATE_USER, DEACTIVATE_USER, EDIT_USER
-from apps.accounts.selectors import is_pending_activation
-from apps.accounts.tasks import send_activation_email
+from apps.accounts.selectors import find_user_by_email, is_pending_activation, is_reset_eligible
+from apps.accounts.tasks import send_activation_email, send_password_reset_email
+from apps.accounts.tokens import password_reset_token_generator
 from apps.contracts.models import Entity
 from apps.core.audit import record_event
 from apps.core.exceptions import BusinessRuleViolation
@@ -31,6 +33,7 @@ from apps.core.permissions import Role, ensure_can
 
 DUPLICATE_EMAIL_MESSAGE = _("Ya existe un usuario con este correo")  # USR-01, exact text
 INVALID_LINK_MESSAGE = _("El enlace no es válido o ya venció. Pida al administrador uno nuevo.")
+INVALID_RESET_LINK_MESSAGE = _("El enlace no es válido o ya venció. Pida uno nuevo.")  # USR-05
 
 STAFF_ROLES: frozenset[str] = frozenset({Role.ADMINISTRADOR, Role.COORDINADOR})
 
@@ -388,4 +391,50 @@ def reactivate_user(user: User, by: User, reason: str = "") -> User:
     locked.is_active = True
     locked.save(update_fields=["is_active"])
     record_event(AuditAction.USER_REACTIVATED, actor=by, obj=locked, detail={"reason": reason})
+    return locked
+
+
+@transaction.atomic
+def request_password_reset(email: str, request: HttpRequest | None = None) -> None:
+    """USR-05: queue a password reset email for ``email`` if it belongs to an eligible user.
+
+    Returns nothing, so the caller answers the same whether or not the email has an account.
+    An unknown email writes nothing (not even to the audit log, so the typed address is never
+    stored). A known user is audited, with ``sent`` false when they are not eligible
+    (deactivated, or a superuser without a usable password). The email is queued only after
+    the commit (spec 7.3 rule 2).
+    """
+    user = find_user_by_email(email)
+    if user is None:
+        return
+    eligible = is_reset_eligible(user)
+    record_event(
+        AuditAction.PASSWORD_RESET_REQUESTED,
+        actor=user,
+        obj=user,
+        request=request,
+        detail={"sent": eligible},
+    )
+    if eligible:
+        user_id = user.pk
+        transaction.on_commit(lambda: send_password_reset_email.delay(user_id))
+
+
+@transaction.atomic
+def reset_password(
+    user: User, token: str, password: str, request: HttpRequest | None = None
+) -> User:
+    """USR-05: set the password chosen through a valid reset link; audited.
+
+    The caller has checked the token and validated the password. The token is checked again
+    under a row lock, so the same link cannot be used twice even by parallel requests. A user
+    pending activation becomes active. Sessions opened before stop working: Django's
+    ``get_user`` compares the session hash with the new password.
+    """
+    locked = User.objects.select_for_update().get(pk=user.pk)
+    if not password_reset_token_generator.check_token(locked, token):
+        raise BusinessRuleViolation(str(INVALID_RESET_LINK_MESSAGE), code="invalid_link")
+    locked.set_password(password)
+    locked.save(update_fields=["password"])
+    record_event(AuditAction.PASSWORD_RESET_COMPLETED, actor=locked, obj=locked, request=request)
     return locked

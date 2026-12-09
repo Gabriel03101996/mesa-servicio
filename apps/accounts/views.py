@@ -8,7 +8,15 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth.views import LoginView, LogoutView
+from django.contrib.auth.views import (
+    INTERNAL_RESET_SESSION_TOKEN,
+    LoginView,
+    LogoutView,
+    PasswordResetCompleteView,
+    PasswordResetConfirmView,
+    PasswordResetDoneView,
+    PasswordResetView,
+)
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
@@ -21,10 +29,19 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_POST
 from django.views.generic import FormView, UpdateView
 
+from apps.core.exceptions import DomainError
 from apps.core.mixins import DomainErrorFormMixin
 from apps.core.permissions import PermissionRequiredMixin, can, permission_required
 
-from .forms import ActivationForm, DeactivateUserForm, LoginForm, UserFilterForm, UserForm
+from .forms import (
+    ActivationForm,
+    DeactivateUserForm,
+    LoginForm,
+    PasswordResetRequestForm,
+    PasswordResetSetForm,
+    UserFilterForm,
+    UserForm,
+)
 from .models import User
 from .rules import CREATE_USER, DEACTIVATE_USER, EDIT_USER, LIST_USERS
 from .selectors import list_users, user_from_uidb64
@@ -33,10 +50,12 @@ from .services import (
     create_user,
     deactivate_user,
     reactivate_user,
+    request_password_reset,
     resend_activation,
+    reset_password,
     update_user,
 )
-from .tokens import activation_token_generator
+from .tokens import activation_token_generator, password_reset_token_generator
 
 USERS_PER_PAGE = 25  # USR-06
 
@@ -210,11 +229,20 @@ def user_deactivate(request: HttpRequest, pk: int) -> HttpResponse:
     Without JavaScript the confirmation is a page; with htmx it replaces the user's row.
     """
     target = get_object_or_404(User, pk=pk)
-    form = DeactivateUserForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        user = deactivate_user(target, by=request.user, reason=form.cleaned_data["reason"])  # type: ignore[arg-type]
-        return _after_status_change(request, user, _("Usuario desactivado."))
+    # Bound on every POST, even one without fields: ``request.POST or None`` would treat an
+    # empty POST as a GET and show the confirmation again without calling the service.
+    form = DeactivateUserForm(request.POST if request.method == "POST" else None)
     context = {"target": target, "form": form, "next": _next_choice(request)}
+    if request.method == "POST" and form.is_valid():
+        try:
+            user = deactivate_user(target, by=request.user, reason=form.cleaned_data["reason"])  # type: ignore[arg-type]
+        except DomainError as exc:
+            if request.headers.get("HX-Request") == "true":
+                raise  # DomainErrorMiddleware: 422 message in the row's error slot
+            # Spec 12.1: without htmx the business message goes in the form.
+            form.add_error(None, exc.user_message)
+            return render(request, "accounts/user_deactivate.html", context, status=exc.http_status)
+        return _after_status_change(request, user, _("Usuario desactivado."))
     if _is_partial_htmx(request):
         return _row_response(request, target, "accounts/_user_deactivate_row.html", **context)
     return render(request, "accounts/user_deactivate.html", context)
@@ -265,3 +293,55 @@ class SignInView(LoginView):
 
 # USR-04: Django 5 logs out only by POST (a GET gets 405); then LOGOUT_REDIRECT_URL.
 sign_out = LogoutView.as_view()
+
+
+class PasswordResetRequestView(PasswordResetView):
+    """USR-05: ask for a reset link. The answer is the same whether or not the email has an
+    account, is deactivated or pending activation; the email is sent by a Celery task, never
+    inside this request (``PasswordResetForm.save`` is not used)."""
+
+    template_name = "accounts/password_reset_form.html"
+    form_class = PasswordResetRequestForm  # type: ignore[assignment]
+
+    def form_valid(self, form: Any) -> HttpResponse:
+        request_password_reset(form.cleaned_data["email"], request=self.request)
+        return HttpResponseRedirect(self.get_success_url())
+
+
+class PasswordResetSentView(PasswordResetDoneView):
+    """USR-05: "if the email has an account, a link was sent"."""
+
+    template_name = "accounts/password_reset_done.html"
+
+
+class PasswordResetSetView(PasswordResetConfirmView):
+    """USR-05: choose a new password through the emailed link (valid 1 h, single use).
+
+    Django moves the token from the URL to the session (``set-password``) so it does not leak
+    through the Referer header. An unknown user, a tampered, expired or used link and a
+    deactivated user all get the same "invalid link" page.
+    """
+
+    template_name = "accounts/password_reset_confirm.html"
+    form_class = PasswordResetSetForm
+    token_generator = password_reset_token_generator
+
+    def form_valid(self, form: Any) -> HttpResponse:
+        # The form is only shown and posted for a valid link, so ``self.user`` is set.
+        user = cast(User, self.user)
+        token = self.request.session.get(INTERNAL_RESET_SESSION_TOKEN, "")
+        reset_password(user, token, form.cleaned_data["new_password1"], request=self.request)
+        del self.request.session[INTERNAL_RESET_SESSION_TOKEN]
+        return HttpResponseRedirect(self.get_success_url())
+
+
+class PasswordResetDoneSetView(PasswordResetCompleteView):
+    """USR-05: the password changed; link to the login page."""
+
+    template_name = "accounts/password_reset_complete.html"
+
+
+password_reset = PasswordResetRequestView.as_view()
+password_reset_done = PasswordResetSentView.as_view()
+password_reset_confirm = PasswordResetSetView.as_view()
+password_reset_complete = PasswordResetDoneSetView.as_view()

@@ -132,6 +132,26 @@ def test_usr03_htmx_business_error_goes_to_the_row_error_slot(
     assert "superusuarios" in response.content.decode()
 
 
+@pytest.mark.parametrize("htmx", [True, False], ids=["htmx", "sin-htmx"])
+@pytest.mark.parametrize(
+    "data", [{}, {"reason": "Prueba", "next": "list"}], ids=["sin-datos", "con-datos"]
+)
+def test_usr03_superuser_stays_active_after_deactivation_attempt(
+    admin_client: Client, admin: User, htmx: bool, data: dict[str, str]
+) -> None:
+    """The service rejects it (422) with and without htmx; the superuser stays active."""
+    superuser = User.objects.create_superuser("root@empresa.com.co", "clave-segura-12345")
+    response = admin_client.post(deactivate_url(superuser), data, headers=HTMX if htmx else {})
+    assert response.status_code == 422
+    content = response.content.decode()
+    assert "Los superusuarios no se desactivan desde la aplicación." in content
+    if not htmx:
+        assert 'name="reason"' in content  # the confirmation form, with the message in it
+    superuser.refresh_from_db()
+    assert superuser.is_active is True
+    assert events(AuditAction.USER_DEACTIVATED, superuser) == []
+
+
 def test_usr03_row_view_returns_the_row(admin_client: Client) -> None:
     user = UserFactory.create()
     response = admin_client.get(reverse("accounts:user_row", args=[user.pk]), headers=HTMX)
