@@ -88,6 +88,23 @@ docker compose down                       # detener (conserva los volúmenes)
 docker compose down -v                    # detener y borrar bases, Redis y firmas
 ```
 
+### Revisión antes de subir (hook pre-push)
+
+El repositorio trae un hook `pre-push` en `.githooks/`. Actívalo **una vez por clon**:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Desde entonces, cada `git push` ejecuta en un solo contenedor `web` las mismas revisiones de
+la CI (13.3): `ruff check`, `ruff format --check`, `mypy apps config`, `bandit` (hallazgos
+altos) y `pytest` con cobertura (sin las pruebas e2e). Tarda **≈ 1–2 minutos**. Si alguna
+falla, muestra cuál y no sube nada. Requiere Docker en marcha y el archivo `.env`; si Docker
+no está disponible, el push se bloquea con un mensaje.
+
+`git push --no-verify` salta el hook: úsalo **solo en emergencias**. La CI vuelve a revisar
+todo de todas formas.
+
 ### Verificación en dos pasos (MFA)
 
 Administrador, Coordinador y los superusuarios deben configurar una aplicación de

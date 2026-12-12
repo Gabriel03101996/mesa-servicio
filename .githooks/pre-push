@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Hook pre-push versionado (T36, FND-02; docs/especificacion.md 13.3, pasos 2–4 y 6).
+# Activación, una vez por clon:  git config core.hooksPath .githooks
+# Corre las mismas revisiones que la CI en UN solo contenedor web y bloquea el push si algo falla.
+set -u
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+fail() {
+    echo "$1" >&2
+    echo "No se subió nada. Corrige y vuelve a intentar." >&2
+    exit 1
+}
+
+# Sin Docker no se puede revisar: el push se bloquea con un mensaje claro, nunca pasa en silencio.
+if ! command -v docker >/dev/null 2>&1; then
+    fail "✗ Docker no está instalado o no está en el PATH: no se pueden ejecutar las revisiones."
+fi
+if ! docker info >/dev/null 2>&1; then
+    fail "✗ Docker no está disponible: inicia Docker Desktop (o el servicio docker) y vuelve a intentar."
+fi
+if ! docker compose version >/dev/null 2>&1; then
+    fail "✗ El plugin docker compose no está disponible: instálalo y vuelve a intentar."
+fi
+
+echo "Revisando antes de subir (≈ 1–2 min)…"
+
+# Código de salida reservado para «una revisión falló»; cualquier otro viene de docker compose.
+CHECK_FAILED=99
+
+# La función run ejecuta cada revisión e indica cuál falló, sin arrancar más contenedores.
+# -T y </dev/null: git entrega las refs por stdin (no es una terminal); compose no debe leerlo.
+# shellcheck disable=SC2016  # las variables se expanden dentro del contenedor
+docker compose run --rm -T web sh -c '
+run() {
+    name=$1
+    shift
+    echo "→ $name"
+    if ! "$@"; then
+        echo "✗ Falló: $name" >&2
+        exit '"$CHECK_FAILED"'
+    fi
+}
+run "ruff check" ruff check . &&
+run "ruff format --check" ruff format --check . &&
+run "mypy" mypy apps config &&
+run "bandit" bandit -r apps config -lll -q &&
+run "pytest" pytest -q
+' </dev/null
+status=$?
+
+if [ "$status" -eq 0 ]; then
+    echo "✓ Revisiones superadas."
+    exit 0
+fi
+if [ "$status" -eq "$CHECK_FAILED" ]; then
+    fail "✗ Una revisión falló (ver arriba)."
+fi
+fail "✗ No se pudo ejecutar el contenedor web (docker compose terminó con código $status); revisa .env y la imagen."
