@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from django.conf import settings
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -418,6 +419,26 @@ def request_password_reset(email: str, request: HttpRequest | None = None) -> No
     if eligible:
         user_id = user.pk
         transaction.on_commit(lambda: send_password_reset_email.delay(user_id))
+
+
+@transaction.atomic
+def record_lockout(email: str, request: HttpRequest) -> None:
+    """USR-04, spec 12.5: audit that ``email`` was locked out after 5 failed logins.
+
+    The IP and user agent come from ``request``; the password never reaches this function.
+    As in ``request_password_reset``, an email without an account is not stored: its event
+    keeps only the IP and ``known_account`` false.
+    """
+    user = find_user_by_email(email)
+    detail: dict[str, Any] = {"failures": settings.AXES_FAILURE_LIMIT}
+    if user is None:
+        detail["known_account"] = False
+        record_event(
+            AuditAction.LOCKOUT, object_type="accounts.user", detail=detail, request=request
+        )
+        return
+    detail["known_account"] = True
+    record_event(AuditAction.LOCKOUT, obj=user, detail=detail, request=request)
 
 
 @transaction.atomic

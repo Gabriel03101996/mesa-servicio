@@ -6,6 +6,7 @@ one message that lists everything that is wrong.
 """
 
 import os
+from datetime import timedelta
 from pathlib import Path
 
 import environ
@@ -47,6 +48,7 @@ DJANGO_APPS = [
     "django.contrib.postgres",  # USR-06: unaccent lookup (extension created in accounts 0003)
     "django_celery_beat",  # spec 7.1: periodic tasks stored in the database
     "simple_history",  # spec 8.1, 12.5: change history of business models
+    "axes",  # USR-04: lockout after repeated failed logins
 ]
 
 # Order follows the dependency direction of spec 7.3, rule 4.
@@ -77,6 +79,7 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "apps.core.middleware.DomainErrorMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "axes.middleware.AxesMiddleware",  # last, as axes requires: turns a lockout into a 429
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -135,6 +138,30 @@ LOGOUT_REDIRECT_URL = "/ingresar/"
 # USR-05: a password reset link is valid 1 hour (the activation link keeps its own 48 h,
 # apps.accounts.tokens.ACTIVATION_TIMEOUT).
 PASSWORD_RESET_TIMEOUT = 60 * 60
+
+# --- Lockout after failed logins (USR-04): django-axes -------------------------------------
+# The axes backend goes first: it refuses a locked-out user before ModelBackend checks the
+# password. It applies to /ingresar/ and /admin/login/ alike (both call authenticate()).
+AUTHENTICATION_BACKENDS = [
+    "axes.backends.AxesStandaloneBackend",
+    "django.contrib.auth.backends.ModelBackend",
+]
+# 5 failures lock the user (the lower-cased email), not the IP, for 15 minutes.
+AXES_LOCKOUT_PARAMETERS = ["username"]
+AXES_FAILURE_LIMIT = 5
+AXES_COOLOFF_TIME = timedelta(minutes=15)
+AXES_RESET_ON_SUCCESS = True  # a correct login resets the counter
+# Attempts during a lockout neither count nor extend it: it ends 15 minutes after the 5th
+# failure, as the message says. Unlock earlier with: manage.py axes_reset_username <email>.
+AXES_RESET_COOL_OFF_ON_FAILURE_DURING_LOCKOUT = False
+# Both login forms (LoginForm and the admin one) post the email as "username".
+AXES_USERNAME_FORM_FIELD = "username"
+AXES_USERNAME_CALLABLE = "apps.accounts.lockout.lockout_username"
+AXES_LOCKOUT_CALLABLE = "apps.accounts.lockout.lockout_response"
+AXES_HTTP_RESPONSE_CODE = 429
+# axes.W006 asks for the IP in AXES_LOCKOUT_PARAMETERS. USR-04 locks by user on purpose: the
+# key is only the email, so rotating IPs, user agents or cookies does not reset the counter.
+SILENCED_SYSTEM_CHECKS = ["axes.W006"]
 
 # --- Messages ------------------------------------------------------------------------------
 # Bootstrap names the error style "danger".

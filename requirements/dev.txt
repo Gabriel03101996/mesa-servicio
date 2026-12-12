@@ -16,6 +16,7 @@ asgiref==3.13.0 \
     # via
     #   -c requirements/prod.txt
     #   django
+    #   django-axes
 ast-serialize==0.13.1 \
     --hash=sha256:02686b281ec9b8e9614f6f0db27e12e4cac515f336c5d05b678bc9eb73ff2af5 \
     --hash=sha256:032b09d86c785c3984e975378b7861f2a68ac44e22ba7b07b93a536b2524eeb8 \
@@ -469,12 +470,19 @@ django==5.2.19 \
     # via
     #   -c requirements/prod.txt
     #   -r requirements/base.in
+    #   django-axes
     #   django-celery-beat
     #   django-simple-history
     #   django-storages
     #   django-stubs
     #   django-stubs-ext
     #   django-timezone-field
+django-axes==9.1.0 \
+    --hash=sha256:45898b0ab88b8a429d8cca0fac72fd3b000bd53989a4ee41e62fa9350fea2045 \
+    --hash=sha256:cb28091b39a5d6d291ca049f2329f06f08c70dbba78627a42b59ae1e2defb906
+    # via
+    #   -c requirements/prod.txt
+    #   -r requirements/base.in
 django-celery-beat==2.9.0 \
     --hash=sha256:4a9e5ebe26d6f8d7215e1fc5c46e466016279dc102435a28141108649bdf2157 \
     --hash=sha256:92404650f52fcb44cf08e2b09635cb1558327c54b1a5d570f0e2d3a22130934c

@@ -11,3 +11,4 @@ python-json-logger>=4.0,<5
 sentry-sdk>=2.0
 holidays>=0.60,<1
 django-simple-history>=3.8,<4
+django-axes>=9.1,<10

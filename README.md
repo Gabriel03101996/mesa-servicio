@@ -75,6 +75,8 @@ código 1 si la configuración ITIL queda incompleta; `check_itil` hace solo esa
 ```bash
 docker compose run --rm web python manage.py bootstrap   # carga inicial (idempotente)
 docker compose run --rm web python manage.py check_itil  # revisa la configuración ITIL
+# desbloquea una cuenta bloqueada por 5 intentos fallidos (USR-04); correo en minúsculas
+docker compose run --rm web python manage.py axes_reset_username <correo>
 docker compose run --rm web pytest        # pruebas (PostgreSQL real)
 docker compose run --rm web ruff check .  # lint
 docker compose run --rm web ruff format --check .
