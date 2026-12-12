@@ -46,6 +46,8 @@ APP_LABELS = {
 }
 
 FERNET_KEY = base64.urlsafe_b64encode(b"k" * 32).decode()
+OLD_FERNET_KEY = base64.urlsafe_b64encode(b"o" * 32).decode()
+BLIND_KEY = base64.urlsafe_b64encode(b"h" * 32).decode()
 
 
 def valid_env(**overrides: str) -> dict[str, str]:
@@ -58,6 +60,7 @@ def valid_env(**overrides: str) -> dict[str, str]:
         "DATABASE_URL": "postgres://usuario:clave@db:5432/servicedesk",
         "REDIS_URL": "redis://redis:6379/0",
         "FIELD_ENCRYPTION_KEY": FERNET_KEY,
+        "BLIND_INDEX_KEY": BLIND_KEY,
         "EMAIL_URL": "smtp+tls://usuario:clave@smtp.empresa.com.co:587",
         "DEFAULT_FROM_EMAIL": "soporte@empresa.com.co",
         "STORAGE_BACKEND": "filesystem",
@@ -188,6 +191,13 @@ def test_spec14_2_valid_environment_has_no_problems() -> None:
         ({"STORAGE_BACKEND": "ftp"}, "STORAGE_BACKEND"),
         ({"FIELD_ENCRYPTION_KEY": "not-a-fernet-key"}, "FIELD_ENCRYPTION_KEY"),
         ({"FIELD_ENCRYPTION_KEY": "a" * 44}, "FIELD_ENCRYPTION_KEY"),
+        ({"FIELD_ENCRYPTION_KEY": f"{FERNET_KEY},not-a-fernet-key"}, "FIELD_ENCRYPTION_KEY"),
+        ({"FIELD_ENCRYPTION_KEY": f"{FERNET_KEY},,{OLD_FERNET_KEY}"}, "FIELD_ENCRYPTION_KEY"),
+        ({"FIELD_ENCRYPTION_KEY": f"{FERNET_KEY},{FERNET_KEY}"}, "FIELD_ENCRYPTION_KEY"),
+        ({"BLIND_INDEX_KEY": "corta"}, "BLIND_INDEX_KEY"),
+        ({"BLIND_INDEX_KEY": base64.urlsafe_b64encode(b"x" * 16).decode()}, "BLIND_INDEX_KEY"),
+        ({"BLIND_INDEX_KEY": "no es base64!" * 4}, "BLIND_INDEX_KEY"),
+        ({"BLIND_INDEX_KEY": FERNET_KEY}, "BLIND_INDEX_KEY"),
         ({"CLAMD_PORT": "clamd"}, "CLAMD_PORT"),
         ({"CLAMD_PORT": "70000"}, "CLAMD_PORT"),
         ({"DATABASE_URL": "sqlite:///db.sqlite3"}, "DATABASE_URL"),
@@ -202,6 +212,29 @@ def test_spec14_2_invalid_values_are_rejected(overrides: dict[str, str], expecte
     assert missing == []
     assert len(invalid) == 1
     assert invalid[0].startswith(expected)
+
+
+def test_per01_several_encryption_keys_are_accepted() -> None:
+    """PER-01: FIELD_ENCRYPTION_KEY takes a comma list; the settings keep it in order."""
+    env = valid_env(FIELD_ENCRYPTION_KEY=f"{FERNET_KEY}, {OLD_FERNET_KEY}")
+    assert collect_env_problems(env) == ([], [])
+    code = "import config.settings.prod as s; print(s.FIELD_ENCRYPTION_KEYS == %r)" % [
+        FERNET_KEY,
+        OLD_FERNET_KEY,
+    ]
+    result = run_python(code, env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "True"
+
+
+@pytest.mark.parametrize("variable", ["FIELD_ENCRYPTION_KEY", "BLIND_INDEX_KEY"])
+def test_per01_missing_key_fails_at_startup_with_a_clear_error(variable: str) -> None:
+    """PER-01: without the encryption or blind-index key the app does not start."""
+    env = valid_env()
+    del env[variable]
+    result = import_settings(env, "config.settings.prod")
+    assert result.returncode != 0
+    assert f"  - {variable}" in result.stderr
 
 
 def test_spec14_2_error_messages_never_echo_secret_values() -> None:

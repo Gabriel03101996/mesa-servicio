@@ -748,7 +748,8 @@ La aplicación se entrega como una sola imagen Docker que corre en tres roles (w
 | CSRF\_TRUSTED\_ORIGINS | https://mesa.empresa.com.co | Sí |
 | DATABASE\_URL | postgres://usuario:clave@db:5432/servicedesk | Sí |
 | REDIS\_URL | redis://redis:6379/0 | Sí |
-| FIELD\_ENCRYPTION\_KEY | (clave Fernet) | Sí |
+| FIELD\_ENCRYPTION\_KEY | (claves Fernet separadas por comas: la primera cifra, todas descifran; para rotar se antepone la nueva) | Sí |
+| BLIND\_INDEX\_KEY | (base64 URL-safe de 32+ bytes; clave HMAC de los índices ciegos, no rota) | Sí |
 | EMAIL\_URL (SMTP saliente; las credenciales IMAP se guardan cifradas en Mailbox) | — | Sí |
 | DEFAULT\_FROM\_EMAIL | soporte@empresa.com.co | Sí |
 | STORAGE\_BACKEND, AWS\_\* | filesystem o s3 | Sí |

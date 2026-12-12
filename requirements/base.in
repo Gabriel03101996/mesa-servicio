@@ -14,3 +14,4 @@ django-simple-history>=3.8,<4
 django-axes>=9.1,<10
 django-otp>=1.6,<2  # USR-04: MFA TOTP y códigos de respaldo
 segno>=1.6,<2  # USR-04: QR del enrolamiento MFA en SVG, sin JavaScript
+cryptography>=46,<52  # PER-01, spec 8.1: Fernet/MultiFernet para datos sensibles en reposo

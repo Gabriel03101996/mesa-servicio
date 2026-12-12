@@ -16,6 +16,7 @@ os.environ.setdefault("SECRET_KEY", "test-only-secret-key-0123456789-0123456789-
 os.environ.setdefault("ALLOWED_HOSTS", "testserver,localhost")
 os.environ.setdefault("CSRF_TRUSTED_ORIGINS", "http://testserver")
 os.environ.setdefault("FIELD_ENCRYPTION_KEY", base64.urlsafe_b64encode(b"t" * 32).decode())
+os.environ.setdefault("BLIND_INDEX_KEY", base64.urlsafe_b64encode(b"b" * 32).decode())
 os.environ.setdefault("DEFAULT_FROM_EMAIL", "soporte@example.test")
 os.environ.setdefault("SITE_URL", "http://testserver")
 os.environ.setdefault("CLAMD_PORT", "3310")

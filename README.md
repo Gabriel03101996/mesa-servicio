@@ -21,6 +21,7 @@ una terminal de WSL (el código dentro del sistema de archivos de WSL, no en `/m
    ```bash
    python3 -c "import secrets; print(secrets.token_urlsafe(64))"   # SECRET_KEY
    python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"  # FIELD_ENCRYPTION_KEY
+   python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"  # BLIND_INDEX_KEY (otra distinta)
    ```
 
    La contraseña de PostgreSQL debe ser la misma en `POSTGRES_PASSWORD` y en `DATABASE_URL`.

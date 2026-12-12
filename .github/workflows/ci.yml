@@ -117,6 +117,7 @@ jobs:
       CSRF_TRUSTED_ORIGINS: http://testserver
       SITE_URL: http://testserver
       FIELD_ENCRYPTION_KEY: dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHQ=
+      BLIND_INDEX_KEY: YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmI=
       DEFAULT_FROM_EMAIL: soporte@example.test
       EMAIL_URL: memorymail://
       STORAGE_BACKEND: filesystem
@@ -194,6 +195,7 @@ jobs:
             -e DATABASE_URL=postgres://servicedesk:ci@db:5432/servicedesk \
             -e REDIS_URL=redis://redis:6379/0 \
             -e FIELD_ENCRYPTION_KEY=dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHQ= \
+            -e BLIND_INDEX_KEY=YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmI= \
             -e EMAIL_URL=smtp+tls://user:pass@smtp.example.test:587 \
             -e DEFAULT_FROM_EMAIL=soporte@example.test \
             -e STORAGE_BACKEND=filesystem \
@@ -271,6 +273,7 @@ jobs:
       CSRF_TRUSTED_ORIGINS: http://testserver
       SITE_URL: http://testserver
       FIELD_ENCRYPTION_KEY: dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHQ=
+      BLIND_INDEX_KEY: YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmI=
       DEFAULT_FROM_EMAIL: soporte@example.test
       EMAIL_URL: memorymail://
       STORAGE_BACKEND: filesystem

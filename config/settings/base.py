@@ -13,7 +13,7 @@ import environ
 from django.contrib.messages import constants as message_constants
 from kombu import Queue
 
-from .env import validate_env
+from .env import split_key_list, validate_env
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -244,7 +244,10 @@ DEFAULT_FROM_EMAIL: str = env("DEFAULT_FROM_EMAIL")
 SERVER_EMAIL = DEFAULT_FROM_EMAIL
 
 # --- Security-related integrations ---------------------------------------------------------
-FIELD_ENCRYPTION_KEY: str = env("FIELD_ENCRYPTION_KEY")  # Fernet key (spec 8.1)
+# Fernet keys (spec 8.1, PER-01): comma-separated; the first encrypts, all of them decrypt.
+FIELD_ENCRYPTION_KEYS: list[str] = split_key_list(env("FIELD_ENCRYPTION_KEY"))
+# HMAC key of the blind indexes (StaffMember.document_hash). Never rotates with the above.
+BLIND_INDEX_KEY: str = env("BLIND_INDEX_KEY")
 CLAMD_HOST: str = env("CLAMD_HOST")
 CLAMD_PORT: int = env.int("CLAMD_PORT")
 SENTRY_DSN: str = env("SENTRY_DSN", default="")

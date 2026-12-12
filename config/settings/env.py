@@ -27,6 +27,7 @@ REQUIRED_ENV_VARS: tuple[str, ...] = (
     "DATABASE_URL",
     "REDIS_URL",
     "FIELD_ENCRYPTION_KEY",
+    "BLIND_INDEX_KEY",
     "EMAIL_URL",
     "DEFAULT_FROM_EMAIL",
     "STORAGE_BACKEND",
@@ -53,6 +54,8 @@ REDIS_SCHEMES: tuple[str, ...] = ("redis", "rediss")
 MIN_SECRET_KEY_LENGTH = 50  # spec 14.2: "aleatoria, 50+ caracteres"
 
 _FERNET_KEY_RE = re.compile(r"[A-Za-z0-9_-]{43}=")
+_URLSAFE_B64_RE = re.compile(r"[A-Za-z0-9_-]+={0,2}")
+MIN_BLIND_INDEX_KEY_BYTES = 32  # HMAC-SHA256 key: at least the size of the digest
 
 
 def _value(environ: Mapping[str, str], name: str) -> str:
@@ -66,6 +69,42 @@ def _is_fernet_key(value: str) -> bool:
         return len(urlsafe_b64decode(value)) == 32
     except (Base64Error, ValueError):
         return False
+
+
+def split_key_list(value: str) -> list[str]:
+    """FIELD_ENCRYPTION_KEY as a list: comma-separated, first one encrypts (PER-01)."""
+    return [part.strip() for part in value.split(",")]
+
+
+def _decoded_length(value: str) -> int:
+    """Byte length of a URL-safe base64 value, or 0 if it is not one."""
+    if not _URLSAFE_B64_RE.fullmatch(value):
+        return 0
+    try:
+        return len(urlsafe_b64decode(value))
+    except (Base64Error, ValueError):
+        return 0
+
+
+def _encryption_key_problems(raw: str) -> list[str]:
+    keys = split_key_list(raw)
+    problems: list[str] = []
+    if any(not key for key in keys):
+        problems.append("FIELD_ENCRYPTION_KEY tiene un elemento vacío (revise las comas).")
+    invalid_positions = [
+        str(position)
+        for position, key in enumerate(keys, start=1)
+        if key and not _is_fernet_key(key)
+    ]
+    if invalid_positions:
+        problems.append(
+            "FIELD_ENCRYPTION_KEY no es una clave Fernet válida (base64 URL-safe de 32 bytes) "
+            f"en la posición {', '.join(invalid_positions)}."
+        )
+    filled = [key for key in keys if key]
+    if len(set(filled)) != len(filled):
+        problems.append("FIELD_ENCRYPTION_KEY repite una clave.")
+    return problems
 
 
 def collect_env_problems(environ: Mapping[str, str]) -> tuple[list[str], list[str]]:
@@ -84,10 +123,20 @@ def collect_env_problems(environ: Mapping[str, str]) -> tuple[list[str], list[st
         invalid.append("LOG_FORMAT debe ser 'json' o 'text'.")
 
     key = _value(environ, "FIELD_ENCRYPTION_KEY")
-    if key and not _is_fernet_key(key):
-        invalid.append(
-            "FIELD_ENCRYPTION_KEY no es una clave Fernet válida (base64 URL-safe de 32 bytes)."
-        )
+    if key:
+        invalid += _encryption_key_problems(key)
+
+    blind_key = _value(environ, "BLIND_INDEX_KEY")
+    if blind_key:
+        if _decoded_length(blind_key) < MIN_BLIND_INDEX_KEY_BYTES:
+            invalid.append(
+                "BLIND_INDEX_KEY debe ser base64 URL-safe de al menos "
+                f"{MIN_BLIND_INDEX_KEY_BYTES} bytes."
+            )
+        elif key and blind_key in split_key_list(key):
+            invalid.append(
+                "BLIND_INDEX_KEY debe ser distinta de las claves de FIELD_ENCRYPTION_KEY."
+            )
 
     port = _value(environ, "CLAMD_PORT")
     if port and not (port.isdigit() and 1 <= int(port) <= 65535):
