@@ -166,7 +166,7 @@ jobs:
             type=raw,value=main
 
       - name: Build image (final target, not pushed)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile
@@ -207,7 +207,7 @@ jobs:
 
       - name: Push image
         if: env.PUBLISH == 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile
