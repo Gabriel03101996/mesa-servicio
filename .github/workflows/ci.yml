@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
     branches: [main]
+  # RNF-06: pip-audit diario aunque no haya commits (11:00 UTC = 06:00 America/Bogota).
+  # En esta ejecución solo corre el job audit.
+  schedule:
+    - cron: "0 11 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,7 +18,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Auditoría de dependencias (RNF-06). Corre en push, pull request, a diario y a mano.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements/dev.txt
+
+      # pip-audit con la versión y los hashes fijados en dev.txt.
+      - name: Install dependencies (hashes required)
+        run: pip install --require-hashes -r requirements/dev.txt
+
+      - name: pip-audit
+        run: |
+          for f in base prod dev; do
+            pip-audit --require-hashes --disable-pip -r "requirements/$f.txt"
+          done
+
   quality:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -45,14 +74,9 @@ jobs:
       - name: bandit (high severity)
         run: bandit -q -r apps config -lll
 
-      - name: pip-audit
-        run: |
-          for f in base prod dev; do
-            pip-audit --require-hashes --disable-pip -r "requirements/$f.txt"
-          done
-
   tests:
-    needs: quality
+    needs: [audit, quality]
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -117,6 +141,7 @@ jobs:
 
   build:
     needs: [quality, tests]
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Único job con permiso de escritura; se usa solo GITHUB_TOKEN (sin tokens personales).
@@ -199,6 +224,7 @@ jobs:
   # (spec 13.3, paso 7) y Firefox (spec 13.1).
   e2e:
     needs: tests
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:

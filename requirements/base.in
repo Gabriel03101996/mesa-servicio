@@ -1,6 +1,6 @@
 # Dependencias directas de runtime (spec 7.1). Compilar con:
 #   pip-compile --generate-hashes requirements/base.in
-Django>=5.2,<5.3
+Django>=5.2.20,<5.3  # RNF-06: 5.2.20 corrige 7 CVE de 5.2.19
 django-environ>=0.12
 psycopg[binary]>=3.2
 redis>=5.0

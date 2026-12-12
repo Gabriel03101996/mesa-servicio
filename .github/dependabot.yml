@@ -1,0 +1,35 @@
+# RNF-06: avisos semanales de dependencias sin depender de un push.
+# Las vulnerabilidades además las revisa a diario el job audit de ci.yml (schedule).
+version: 2
+updates:
+  # requirements/*.txt compilados con pip-compile --generate-hashes; Dependabot los regenera.
+  # La CI instala con --require-hashes, así que un PR con hashes inconsistentes falla.
+  - package-ecosystem: pip
+    directory: /requirements
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Bogota
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(RNF-06)"
+    labels:
+      - dependencies
+    ignore:
+      # Django se queda en la LTS 5.2 (CLAUDE.md: cambio de stack solo con ADR).
+      - dependency-name: django
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Bogota
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(RNF-06)"
+    labels:
+      - dependencies
