@@ -122,3 +122,16 @@ herramientas de prueba, lint y tipos.
 ```bash
 docker build -f docker/Dockerfile -t servicedesk .
 ```
+
+#### Despliegue en pruebas y producción
+
+La CI publica una imagen en `ghcr.io` por cada commit de `main`, con dos etiquetas: el hash
+completo del commit y `main`.
+
+- En pruebas y producción se despliega **siempre por la etiqueta del hash del commit**, por
+  ejemplo `ghcr.io/<organizacion>/<repositorio>:<hash-completo>`, nunca por `main`.
+- `main` es solo un atajo: si dos commits seguidos se construyen en paralelo, puede quedar
+  apuntando a la imagen anterior hasta el siguiente push.
+- Usar el hash permite saber exactamente qué commit corre en cada ambiente y volver a la
+  imagen anterior con su hash si algo falla (ver 14.3, paso 7). La imagen desplegada en
+  producción debe ser la misma, con el mismo hash, que se validó en pruebas (14.3, paso 1).

@@ -1,7 +1,9 @@
 name: CI
 
+# Push solo en main y pull request hacia main: una rama con PR abierto no corre la CI dos veces.
 on:
   push:
+    branches: [main]
   pull_request:
     branches: [main]
   # RNF-06: pip-audit diario aunque no haya commits (11:00 UTC = 06:00 America/Bogota).
@@ -14,8 +16,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull requests: un grupo por PR y se cancela la ejecución vieja.
+  # Push a main: un grupo por commit, para que ninguno se descarte y cada uno publique su imagen (14.3).
+  # Schedule y workflow_dispatch: su propio grupo, sin cancelar.
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Auditoría de dependencias (RNF-06). Corre en push, pull request, a diario y a mano.
