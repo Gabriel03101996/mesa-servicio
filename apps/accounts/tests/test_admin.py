@@ -7,6 +7,7 @@ from django.test import Client
 
 from apps.accounts.models import User
 from apps.accounts.tests.factories import UserFactory
+from apps.accounts.tests.mfa import login_verified
 from apps.contracts.tests.factories import EntityFactory
 from apps.core.models import AuditAction, AuditEvent
 from apps.core.permissions import Role
@@ -18,7 +19,7 @@ pytestmark = pytest.mark.django_db
 def root_client(client: Client) -> Client:
     UserFactory.create(role=Role.ADMINISTRADOR)  # keeps one active Administrador
     root = User.objects.create_superuser("root@example.co", "clave-segura-12345", full_name="R")
-    client.force_login(root)
+    login_verified(client, root)
     return client
 
 
@@ -88,7 +89,7 @@ def test_usr01_admin_consult_without_entities_shows_form_error(root_client: Clie
 def test_usr02_admin_last_admin_demotion_is_rolled_back(client: Client) -> None:
     last = UserFactory.create(role=Role.ADMINISTRADOR)
     root = User.objects.create_superuser("root@example.co", "clave-segura-12345", full_name="R")
-    client.force_login(root)
+    login_verified(client, root)
     response = client.post(
         f"/admin/accounts/user/{last.pk}/change/",
         change_data(last, full_name="Cambiado", new_role=Role.AGENTE),

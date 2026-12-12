@@ -1,4 +1,5 @@
-"""USR-01 end to end: create a user, read the activation email in Mailpit, activate, log in.
+"""USR-01 end to end: create a user, read the activation email in Mailpit, activate, log in
+(and, being a Coordinador, enroll MFA: USR-04).
 
 Needs Mailpit (see ``tests/e2e/conftest.py``). The live server sends through real SMTP to
 Mailpit and the Celery task runs eagerly in this process.
@@ -8,10 +9,12 @@ from __future__ import annotations
 
 import re
 import uuid
+from base64 import b32decode
 from collections.abc import Callable
 from typing import Any
 
 import pytest
+from django_otp.oath import totp
 from playwright.sync_api import APIRequestContext, Page, expect
 from pytest_django.live_server_helper import LiveServer
 
@@ -80,6 +83,18 @@ def test_usr01_create_user_read_email_activate_and_log_in(
     page.fill("#id_username", email)
     page.fill("#id_password", NEW_PASSWORD)
     page.get_by_role("button", name="Ingresar").click()
+
+    # 4b. A Coordinador must enroll MFA first (USR-04): type the secret into an "app", confirm
+    # with its code and see the 10 backup codes once.
+    expect(page).to_have_url(f"{live_server.url}/ingresar/mfa/configurar/")
+    expect(page.locator("[data-qr] svg")).to_be_visible()
+    secret = page.locator("[data-secret]").inner_text().replace(" ", "")
+    key = b32decode(secret + "=" * (-len(secret) % 8))
+    page.fill("#id_token", f"{totp(key):06d}")
+    page.get_by_role("button", name="Confirmar").click()
+    expect(page).to_have_url(f"{live_server.url}/ingresar/mfa/codigos-respaldo/")
+    expect(page.locator("[data-backup-codes] li")).to_have_count(10)
+    page.get_by_role("link", name="Ya los guardé, continuar").click()
     expect(page).to_have_url(f"{live_server.url}/")
     expect(page.locator(".sd-topbar .dropdown-toggle")).to_contain_text("Carla Coordinadora")
 

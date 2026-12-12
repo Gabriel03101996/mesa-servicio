@@ -13,16 +13,22 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from axes.handlers.proxy import AxesProxyHandler
+from axes.utils import reset as reset_lockout_counter
 from django.conf import settings
 from django.contrib.auth.models import Group
+from django.contrib.auth.signals import user_login_failed
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import HttpRequest
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
+from django_otp import login as otp_login
+from django_otp.plugins.otp_static.models import StaticDevice, StaticToken
+from django_otp.plugins.otp_totp.models import TOTPDevice
 
 from apps.accounts.models import User, UserManager
-from apps.accounts.rules import CREATE_USER, DEACTIVATE_USER, EDIT_USER
+from apps.accounts.rules import CREATE_USER, DEACTIVATE_USER, EDIT_USER, RESET_MFA
 from apps.accounts.selectors import find_user_by_email, is_pending_activation, is_reset_eligible
 from apps.accounts.tasks import send_activation_email, send_password_reset_email
 from apps.accounts.tokens import password_reset_token_generator
@@ -458,4 +464,182 @@ def reset_password(
     locked.set_password(password)
     locked.save(update_fields=["password"])
     record_event(AuditAction.PASSWORD_RESET_COMPLETED, actor=locked, obj=locked, request=request)
+    return locked
+
+
+# --- MFA TOTP (USR-04) -----------------------------------------------------------------------
+# Devices are django-otp's: one TOTPDevice (the authenticator app) and one StaticDevice with
+# the backup codes. They are credentials, not business records: a reset deletes them and the
+# AuditEvent keeps the trace.
+
+TOTP_DEVICE_NAME = "Aplicación de autenticación"
+BACKUP_DEVICE_NAME = "Códigos de respaldo"
+
+
+def _lockout_credentials(user: User) -> dict[str, str]:
+    """What axes keys the lockout on (``lockout.lockout_username``): the email (T34)."""
+    return {"username": user.email}
+
+
+def is_locked_out(user: User, request: HttpRequest) -> bool:
+    """USR-04: True while ``user`` is locked by the 5-failure rule (passwords and codes)."""
+    return bool(AxesProxyHandler.is_locked(request, _lockout_credentials(user)))
+
+
+def record_failed_code(user: User, request: HttpRequest) -> bool:
+    """USR-04: a wrong MFA code counts as a failed login for the lockout of T34.
+
+    Sends Django's ``user_login_failed``, which axes counts; at the 5th failure axes marks the
+    request locked and sends ``user_locked_out`` (audited by ``lockout.on_user_locked_out``).
+    Returns True if the account is locked now. The code itself is never passed on.
+    """
+    user_login_failed.send(sender=__name__, credentials=_lockout_credentials(user), request=request)
+    return bool(getattr(request, "axes_locked_out", False)) or is_locked_out(user, request)
+
+
+def complete_login(user: User) -> None:
+    """USR-04: the login is complete (password, plus the second factor if required): the
+    failure counter starts again. ``AXES_RESET_ON_SUCCESS`` is off so that the password alone
+    does not reset it."""
+    reset_lockout_counter(username=user.email)
+
+
+@transaction.atomic
+def start_mfa_enrollment(user: User) -> TOTPDevice:
+    """USR-04: the TOTP device to scan, not yet confirmed.
+
+    Reuses a pending one, so reloading the page keeps the same QR. Rejected if the user
+    already has a confirmed device (only a reset allows a new enrollment).
+    """
+    if TOTPDevice.objects.filter(user=user, confirmed=True).exists():
+        raise BusinessRuleViolation(
+            gettext("Ya configuró la verificación en dos pasos."), code="mfa_already_enrolled"
+        )
+    device = (
+        TOTPDevice.objects.select_for_update()
+        .filter(user=user, confirmed=False)
+        .order_by("pk")
+        .first()
+    )
+    if device is None:
+        device = TOTPDevice.objects.create(user=user, name=TOTP_DEVICE_NAME, confirmed=False)
+    return device
+
+
+@transaction.atomic
+def confirm_mfa_enrollment(user: User, token: str, request: HttpRequest) -> list[str] | None:
+    """USR-04: confirm the enrollment with a code from the app.
+
+    On success: the device is confirmed, 10 new backup codes are created and returned in clear
+    (the caller shows them once), the session counts as verified and the activation is audited
+    (spec 12.5). A wrong code returns None and counts for the lockout.
+    """
+    device = start_mfa_enrollment(user)
+    if not device.verify_token(token.strip()):
+        return None
+    device.confirmed = True
+    device.save(update_fields=["confirmed"])
+    TOTPDevice.objects.filter(user=user, confirmed=False).delete()
+    StaticDevice.objects.filter(user=user).delete()
+    backup = StaticDevice.objects.create(user=user, name=BACKUP_DEVICE_NAME, confirmed=True)
+    codes = [StaticToken.random_token() for _ in range(settings.MFA_BACKUP_CODE_COUNT)]
+    StaticToken.objects.bulk_create(StaticToken(device=backup, token=code) for code in codes)
+    otp_login(request, device)
+    complete_login(user)
+    record_event(AuditAction.MFA_ENABLED, actor=user, obj=user, request=request)
+    return codes
+
+
+def normalize_backup_code(token: str) -> str:
+    """Backup codes are lower-case base32; accept spaces, hyphens and capitals as typed."""
+    return "".join(token.split()).replace("-", "").lower()
+
+
+@transaction.atomic
+def verify_mfa(user: User, token: str, request: HttpRequest) -> bool:
+    """USR-04: check a 6-digit code or a backup code at login.
+
+    A TOTP code is valid within one 30-second step of drift and only once (django-otp keeps
+    the last step used). A backup code is deleted when used, so it works once. On success the
+    session counts as verified and the failure counter starts again; a failure is not counted
+    here (``record_failed_code``), so the caller decides what to show.
+    """
+    token = token.strip()
+    totp = TOTPDevice.objects.select_for_update().filter(user=user, confirmed=True).first()
+    if totp is not None and token.isdigit() and totp.verify_token(token):
+        otp_login(request, totp)
+        complete_login(user)
+        return True
+    code = normalize_backup_code(token)
+    if not code:
+        return False
+    for backup in StaticDevice.objects.select_for_update().filter(user=user, confirmed=True):
+        if backup.verify_token(code):
+            otp_login(request, backup)
+            complete_login(user)
+            return True
+    return False
+
+
+def _delete_mfa_devices(user: User) -> int:
+    totp_deleted: int = (
+        TOTPDevice.objects.filter(user=user).delete()[1].get(TOTPDevice._meta.label, 0)
+    )
+    static_deleted: int = (
+        StaticDevice.objects.filter(user=user).delete()[1].get(StaticDevice._meta.label, 0)
+    )
+    return totp_deleted + static_deleted
+
+
+@transaction.atomic
+def reset_mfa(user: User, by: User, request: HttpRequest | None = None) -> User:
+    """USR-04: an Administrador forces ``user`` to enroll MFA again; audited.
+
+    Not one's own (from the application nobody resets their own second factor) and not a
+    superuser's (managed outside the application): for those, ``manage.py reset_mfa``. Open
+    sessions of ``user`` stop being verified (their device no longer exists), so the
+    middleware sends them to the enrollment.
+    """
+    ensure_can(by, RESET_MFA)
+    if by.pk == user.pk:
+        raise BusinessRuleViolation(
+            gettext("No puede restablecer su propia verificación en dos pasos."),
+            code="own_mfa_reset",
+        )
+    locked = User.objects.select_for_update().get(pk=user.pk)
+    if locked.is_superuser:
+        raise BusinessRuleViolation(
+            gettext(
+                "La verificación en dos pasos de un superusuario se restablece solo por comando."
+            ),
+            code="superuser",
+        )
+    deleted = _delete_mfa_devices(locked)
+    record_event(
+        AuditAction.MFA_RESET,
+        actor=by,
+        obj=locked,
+        request=request,
+        detail={"source": "application", "devices_deleted": deleted},
+    )
+    return locked
+
+
+@transaction.atomic
+def reset_mfa_by_command(email: str) -> User:
+    """USR-04: emergency reset from ``manage.py reset_mfa`` (any user, superusers included).
+
+    Whoever runs it has shell access to the server, so there is no role check. Audited with
+    no actor and ``source`` "command". Raises ``User.DoesNotExist`` for an unknown email.
+    """
+    user = find_user_by_email(email)
+    if user is None:
+        raise User.DoesNotExist
+    locked = User.objects.select_for_update().get(pk=user.pk)
+    deleted = _delete_mfa_devices(locked)
+    record_event(
+        AuditAction.MFA_RESET,
+        obj=locked,
+        detail={"source": "command", "devices_deleted": deleted},
+    )
     return locked

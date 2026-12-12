@@ -15,7 +15,8 @@ from django.template.response import TemplateResponse
 from django.utils.translation import gettext_lazy as _
 
 from apps.accounts.models import UserManager
-from apps.accounts.services import record_lockout
+from apps.accounts.services import complete_login, record_lockout
+from apps.core.permissions import requires_mfa
 
 # USR-04: the same text whether or not the email has an account.
 LOCKOUT_MESSAGE = _("Demasiados intentos. Intente de nuevo en 15 minutos.")
@@ -68,3 +69,11 @@ def on_user_locked_out(
     if getattr(request, "axes_failures_since_start", None) is None or not username:
         return
     record_lockout(username, request=request)
+
+
+def on_user_logged_in(sender: Any, request: HttpRequest, user: Any, **kwargs: Any) -> None:
+    """Receiver of ``user_logged_in``: a correct password resets the failure counter only for
+    users without MFA; for the others ``services.verify_mfa`` resets it after the second
+    factor, so wrong codes keep counting (USR-04)."""
+    if not requires_mfa(user):
+        complete_login(user)

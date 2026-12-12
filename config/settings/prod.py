@@ -12,6 +12,7 @@ from .base import *
 from .env import format_production_errors, production_errors
 
 DEBUG = False
+ADMIN_REQUIRE_OTP = True  # USR-04: /admin/ only with a verified second factor
 
 _errors = production_errors(
     secret_key=SECRET_KEY,

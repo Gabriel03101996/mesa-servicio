@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Verificación en dos pasos" %} · {{ block.super }}{% endblock %}
+{% block content %}
+<div class="sd-form-narrow mx-auto">
+  <h1 class="sd-page-title mb-3">{% trans "Verificación en dos pasos" %}</h1>
+  <p>{% trans "Escriba el código de 6 dígitos que muestra su aplicación de autenticación." %}</p>
+  {# USR-04: each wrong code counts for the lockout (5 attempts, 15 minutes). #}
+  <form method="post" action="{% url 'mfa_verify' %}" novalidate>
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+      {% for error in form.non_field_errors %}
+        {% include "components/message.html" with level="error" text=error only %}
+      {% endfor %}
+    {% endif %}
+    {% include "accounts/_field.html" with field=form.token %}
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    {% trans "Verificar" as submit_label %}
+    {% include "components/button.html" with label=submit_label icon="shield-check" only %}
+  </form>
+  <p class="mt-3 small text-body-secondary">{% trans "¿Perdió su teléfono y sus códigos de respaldo? Pida a un Administrador que restablezca su verificación en dos pasos." %}</p>
+  {% include "accounts/_mfa_logout.html" %}
+</div>
+{% endblock %}

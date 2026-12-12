@@ -7,6 +7,9 @@ from .env import development_email_warning
 
 DEBUG = True
 
+# USR-04: /admin/ without a second factor while developing (the application still asks it).
+ADMIN_REQUIRE_OTP = False
+
 # Readable logs while developing; an explicit LOG_FORMAT (process or .env) still wins.
 LOG_FORMAT = env("LOG_FORMAT", default="text")
 LOGGING["handlers"]["stdout"]["formatter"] = LOG_FORMAT  # type: ignore[index]

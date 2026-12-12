@@ -12,3 +12,5 @@ sentry-sdk>=2.0
 holidays>=0.60,<1
 django-simple-history>=3.8,<4
 django-axes>=9.1,<10
+django-otp>=1.6,<2  # USR-04: MFA TOTP y códigos de respaldo
+segno>=1.6,<2  # USR-04: QR del enrolamiento MFA en SVG, sin JavaScript

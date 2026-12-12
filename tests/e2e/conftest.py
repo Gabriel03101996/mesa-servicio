@@ -20,6 +20,7 @@ from django.test import Client
 from playwright.sync_api import APIRequestContext, Page, Playwright
 from pytest_django.live_server_helper import LiveServer
 
+from apps.accounts.tests.mfa import login_verified
 from apps.core.permissions import Role
 from config.celery import app as celery_app
 
@@ -76,7 +77,7 @@ def login_as(page: Page, live_server: LiveServer) -> Callable[[Any], None]:
 
     def _login(user: Any) -> None:
         client = Client()
-        client.force_login(user)
+        login_verified(client, user)
         cookie = client.cookies[settings.SESSION_COOKIE_NAME]
         page.context.add_cookies(
             [{"name": settings.SESSION_COOKIE_NAME, "value": cookie.value, "url": live_server.url}]

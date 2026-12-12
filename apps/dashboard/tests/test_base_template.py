@@ -14,6 +14,7 @@ from django.contrib.staticfiles import finders
 from django.test import Client, RequestFactory
 
 from apps.accounts.models import User
+from apps.accounts.tests.mfa import login_verified
 from apps.core.permissions import Role
 from apps.dashboard.views import home
 
@@ -77,7 +78,7 @@ def user() -> User:
 
 @pytest.fixture
 def logged_client(client: Client, user: User) -> Client:
-    client.force_login(user)
+    login_verified(client, user)
     return client
 
 

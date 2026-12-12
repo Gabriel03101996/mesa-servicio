@@ -20,6 +20,10 @@
         </form>
       {% endif %}
     {% endif %}
+    {# USR-04: another user's MFA (never one's own nor a superuser's: can_reset_mfa). #}
+    {% if not is_new and can_reset_mfa %}
+      <a class="btn btn-outline-danger d-inline-flex align-items-center gap-2" href="{% url 'accounts:user_reset_mfa' edited_user.pk %}"><i class="bi bi-shield-x" aria-hidden="true"></i><span>{% trans "Restablecer MFA" %}</span></a>
+    {% endif %}
     {% include "components/button.html" with label=back_label href=list_url icon="arrow-left" variant="secondary" only %}
   </div>
 </div>

@@ -10,6 +10,7 @@ LIST_USERS = "accounts.list_users"
 CREATE_USER = "accounts.create_user"
 EDIT_USER = "accounts.edit_user"
 DEACTIVATE_USER = "accounts.deactivate_user"
+RESET_MFA = "accounts.reset_mfa"
 
 
 def can_list_users(user: UserLike, obj: Any = None) -> bool:
@@ -32,8 +33,22 @@ def can_deactivate_user(user: UserLike, obj: Any = None) -> bool:
     return has_role(user, Role.ADMINISTRADOR)
 
 
+def can_reset_mfa(user: UserLike, obj: Any = None) -> bool:
+    """USR-04: an Administrador forces another user to enroll MFA again.
+
+    Never their own (from the application nobody resets their own second factor) and never a
+    superuser's (managed outside the application, like USR-03): for those, ``reset_mfa``.
+    """
+    if not has_role(user, Role.ADMINISTRADOR):
+        return False
+    if obj is None:
+        return True
+    return obj.pk != user.pk and not obj.is_superuser
+
+
 def register_rules() -> None:
     register_rule(LIST_USERS, can_list_users)
     register_rule(CREATE_USER, can_create_user)
     register_rule(EDIT_USER, can_edit_user)
     register_rule(DEACTIVATE_USER, can_deactivate_user)
+    register_rule(RESET_MFA, can_reset_mfa)

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from base64 import b32encode
 from typing import Any, cast
 from urllib.parse import urlencode
 
+import segno
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import (
     INTERNAL_RESET_SESSION_TOKEN,
@@ -21,8 +24,11 @@ from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render, resolve_url
+from django.template.response import TemplateResponse
 from django.utils.cache import patch_vary_headers
 from django.utils.decorators import method_decorator
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.safestring import mark_safe
 from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
@@ -31,29 +37,44 @@ from django.views.generic import FormView, UpdateView
 
 from apps.core.exceptions import DomainError
 from apps.core.mixins import DomainErrorFormMixin
-from apps.core.permissions import PermissionRequiredMixin, can, permission_required
+from apps.core.permissions import (
+    PermissionRequiredMixin,
+    can,
+    permission_required,
+    requires_mfa,
+)
 
 from .forms import (
+    INVALID_MFA_CODE_MESSAGE,
     ActivationForm,
     DeactivateUserForm,
     LoginForm,
+    MFASetupForm,
+    MFAVerifyForm,
     PasswordResetRequestForm,
     PasswordResetSetForm,
     UserFilterForm,
     UserForm,
 )
+from .lockout import lockout_response
 from .models import User
-from .rules import CREATE_USER, DEACTIVATE_USER, EDIT_USER, LIST_USERS
-from .selectors import list_users, user_from_uidb64
+from .rules import CREATE_USER, DEACTIVATE_USER, EDIT_USER, LIST_USERS, RESET_MFA
+from .selectors import has_confirmed_mfa, list_users, user_from_uidb64
 from .services import (
     activate_user,
+    confirm_mfa_enrollment,
     create_user,
     deactivate_user,
+    is_locked_out,
     reactivate_user,
+    record_failed_code,
     request_password_reset,
     resend_activation,
+    reset_mfa,
     reset_password,
+    start_mfa_enrollment,
     update_user,
+    verify_mfa,
 )
 from .tokens import activation_token_generator, password_reset_token_generator
 
@@ -144,6 +165,9 @@ class UserEditView(PermissionRequiredMixin, DomainErrorFormMixin, UpdateView):
         return super().get_context_data(
             is_new=False,
             can_deactivate=can(self.request.user, DEACTIVATE_USER),  # USR-03
+            # USR-04: another user's MFA, once enrolled (never one's own nor a superuser's).
+            can_reset_mfa=can(self.request.user, RESET_MFA, self.object)
+            and has_confirmed_mfa(self.object),
             **kwargs,
         )
 
@@ -345,3 +369,132 @@ password_reset = PasswordResetRequestView.as_view()
 password_reset_done = PasswordResetSentView.as_view()
 password_reset_confirm = PasswordResetSetView.as_view()
 password_reset_complete = PasswordResetDoneSetView.as_view()
+
+
+# --- MFA TOTP (USR-04) -----------------------------------------------------------------------
+# Session key of the backup codes between the confirmation and the page that shows them once.
+BACKUP_CODES_SESSION_KEY = "mfa_backup_codes"
+NEXT_SESSION_KEY = "mfa_next"
+
+
+def _mfa_next(request: HttpRequest) -> str:
+    """Where to go after the second factor: a local ``next`` or LOGIN_REDIRECT_URL."""
+    target = request.POST.get("next") or request.GET.get("next") or ""
+    if target and url_has_allowed_host_and_scheme(
+        target, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return target
+    return resolve_url(settings.LOGIN_REDIRECT_URL)
+
+
+def _locked_out(request: HttpRequest, user: User) -> HttpResponse:
+    """USR-04: the account is locked (T34): close the session and show the login page with
+    the lockout message, as a 429 (the same answer as a locked password login)."""
+    email = user.email
+    logout(request)
+    response = TemplateResponse(
+        request, "accounts/login.html", {"form": LoginForm(request, initial={"username": email})}
+    )
+    response.render()
+    return lockout_response(request, response)
+
+
+def _secret_for_humans(key: bytes) -> str:
+    """The TOTP secret in base32, in groups of 4, to type it by hand into the app."""
+    secret = b32encode(key).decode().rstrip("=")
+    return " ".join(secret[i : i + 4] for i in range(0, len(secret), 4))
+
+
+@never_cache
+@login_required
+@sensitive_post_parameters("token")
+def mfa_setup(request: HttpRequest) -> HttpResponse:
+    """USR-04: scan the QR (or type the secret) and confirm with a code.
+
+    On success the 10 backup codes go to the session and the next page shows them once.
+    """
+    user = cast(User, request.user)
+    if not requires_mfa(user):
+        return redirect(_mfa_next(request))  # other roles do not use a second factor
+    if has_confirmed_mfa(user):
+        return redirect(f"{resolve_url('mfa_verify')}?{urlencode({'next': _mfa_next(request)})}")
+    if is_locked_out(user, request):
+        return _locked_out(request, user)
+    form = MFASetupForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        codes = confirm_mfa_enrollment(user, form.cleaned_data["token"], request)
+        if codes is not None:
+            request.session[BACKUP_CODES_SESSION_KEY] = codes
+            request.session[NEXT_SESSION_KEY] = _mfa_next(request)
+            return redirect("mfa_backup_codes")
+        if record_failed_code(user, request):
+            return _locked_out(request, user)
+        form.add_error("token", INVALID_MFA_CODE_MESSAGE)
+    device = start_mfa_enrollment(user)
+    qr = segno.make(device.config_url, error="m")
+    context = {
+        "form": form,
+        # segno builds the SVG from the otpauth URL only: no user-supplied markup.
+        "qr_svg": mark_safe(qr.svg_inline(scale=5, title=_("Código QR para la Mesa de servicio"))),  # noqa: S308
+        "secret": _secret_for_humans(device.bin_key),
+        "next": request.POST.get("next") or request.GET.get("next") or "",
+    }
+    return TemplateResponse(request, "accounts/mfa_setup.html", context)
+
+
+@never_cache
+@login_required
+def mfa_backup_codes(request: HttpRequest) -> HttpResponse:
+    """USR-04: the 10 backup codes, shown only once (they leave the session here)."""
+    codes = request.session.pop(BACKUP_CODES_SESSION_KEY, None)
+    next_url = request.session.pop(NEXT_SESSION_KEY, None) or resolve_url(
+        settings.LOGIN_REDIRECT_URL
+    )
+    if not codes:
+        return redirect(next_url)
+    return render(request, "accounts/mfa_backup_codes.html", {"codes": codes, "next": next_url})
+
+
+@never_cache
+@login_required
+@sensitive_post_parameters("token")
+def mfa_verify(request: HttpRequest) -> HttpResponse:
+    """USR-04: second step of the login: a 6-digit code or a backup code.
+
+    Each wrong code counts for the lockout of T34; at the 5th the session is closed.
+    """
+    user = cast(User, request.user)
+    if user.is_verified() or not requires_mfa(user):  # type: ignore[attr-defined]
+        return redirect(_mfa_next(request))
+    if not has_confirmed_mfa(user):
+        return redirect(f"{resolve_url('mfa_setup')}?{urlencode({'next': _mfa_next(request)})}")
+    if is_locked_out(user, request):
+        return _locked_out(request, user)
+    form = MFAVerifyForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        if verify_mfa(user, form.cleaned_data["token"], request):
+            return redirect(_mfa_next(request))
+        if record_failed_code(user, request):
+            return _locked_out(request, user)
+        form.add_error("token", INVALID_MFA_CODE_MESSAGE)
+    context = {"form": form, "next": request.POST.get("next") or request.GET.get("next") or ""}
+    return TemplateResponse(request, "accounts/mfa_verify.html", context)
+
+
+@login_required
+@permission_required(RESET_MFA)
+def user_reset_mfa(request: HttpRequest, pk: int) -> HttpResponse:
+    """USR-04: an Administrador forces another user to enroll MFA again (confirmation page)."""
+    target = get_object_or_404(User, pk=pk)
+    if request.method == "POST":
+        reset_mfa(target, by=request.user, request=request)  # type: ignore[arg-type]
+        messages.success(
+            request,
+            _(
+                "Se restableció la verificación en dos pasos. "
+                "%(name)s deberá configurarla de nuevo al ingresar."
+            )
+            % {"name": target.full_name},
+        )
+        return redirect("accounts:user_edit", pk=target.pk)
+    return render(request, "accounts/user_reset_mfa.html", {"target": target})

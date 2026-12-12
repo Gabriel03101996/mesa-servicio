@@ -1,6 +1,6 @@
 {% load i18n navigation %}
 <header class="sd-topbar d-flex align-items-center gap-3 px-3 py-2">
-  {% if not user.is_authenticated %}
+  {% if not user.is_authenticated or request.mfa_pending %}
   <a class="sd-topbar-brand" href="/">{% trans "Mesa de servicio" %}</a>
   {% else %}
   <button type="button" class="btn btn-outline-secondary d-lg-none" @click="toggle"

@@ -13,6 +13,7 @@ from django.db import IntegrityError, transaction
 from django.test import Client
 from django.urls import reverse
 
+from apps.accounts.tests.mfa import login_verified
 from apps.contracts.models import Entity, EntityDomain
 from apps.contracts.services import PLACEHOLDER_ENTITY_NAME, ensure_placeholder_entity
 from apps.contracts.tests.factories import EntityDomainFactory, EntityFactory
@@ -262,7 +263,7 @@ def admin_client() -> tuple[Client, Any]:
         "root@example.co", "pass-12345-xyz", full_name="Root"
     )
     client = Client()
-    client.force_login(user)
+    login_verified(client, user)
     return client, user
 
 

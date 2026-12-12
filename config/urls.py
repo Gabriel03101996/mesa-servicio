@@ -7,6 +7,9 @@ from django.urls import URLPattern, URLResolver, include, path
 from apps.accounts.views import (
     SignInView,
     activate,
+    mfa_backup_codes,
+    mfa_setup,
+    mfa_verify,
     password_reset,
     password_reset_complete,
     password_reset_confirm,
@@ -26,6 +29,10 @@ urlpatterns: list[URLPattern | URLResolver] = [
     # USR-04: login and logout of the application, for every role.
     path("ingresar/", SignInView.as_view(), name="login"),
     path("salir/", sign_out, name="logout"),
+    # USR-04: second factor (TOTP) of Administrador, Coordinador and superusers.
+    path("ingresar/mfa/configurar/", mfa_setup, name="mfa_setup"),
+    path("ingresar/mfa/codigos-respaldo/", mfa_backup_codes, name="mfa_backup_codes"),
+    path("ingresar/mfa/verificar/", mfa_verify, name="mfa_verify"),
     path("administracion/", include("apps.accounts.urls")),
     # USR-01: public page of the activation link emailed to a new user.
     path("activar/<str:uidb64>/<str:token>/", activate, name="activate"),

@@ -13,6 +13,7 @@ from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
+from apps.accounts.tests.mfa import login_verified
 from apps.core import navigation
 
 pytestmark = pytest.mark.django_db
@@ -111,7 +112,7 @@ def test_fnd06_rendered_menu_by_role(
     expected: list[str],
     new_ticket: bool,
 ) -> None:
-    client.force_login(user_for(case))
+    login_verified(client, user_for(case))
     page = NavParser()
     page.feed(client.get("/").content.decode())
     assert page.entries == expected
@@ -136,7 +137,7 @@ def test_fnd06_usr02_menu_does_not_query_the_user_groups(
     client: Client, user_for: Callable[[str], Any]
 ) -> None:
     """has_role reads User.role: building the menu runs no query on the groups."""
-    client.force_login(user_for("Agente"))
+    login_verified(client, user_for("Agente"))
     with CaptureQueriesContext(connection) as queries:
         client.get("/")
     group_queries = [q for q in queries.captured_queries if "auth_group" in q["sql"]]

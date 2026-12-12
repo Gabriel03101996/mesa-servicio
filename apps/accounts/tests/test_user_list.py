@@ -16,6 +16,7 @@ from apps.accounts.models import User
 from apps.accounts.rules import LIST_USERS
 from apps.accounts.selectors import list_users
 from apps.accounts.tests.factories import UserFactory
+from apps.accounts.tests.mfa import login_verified
 from apps.contracts.models import Entity
 from apps.contracts.tests.factories import EntityFactory
 from apps.core.permissions import Role, can
@@ -63,7 +64,9 @@ def names(html: bytes) -> list[str]:
 
 @pytest.fixture
 def admin_client(client: Client) -> Client:
-    client.force_login(UserFactory.create(role=Role.ADMINISTRADOR, full_name="Ana Administradora"))
+    login_verified(
+        client, UserFactory.create(role=Role.ADMINISTRADOR, full_name="Ana Administradora")
+    )
     return client
 
 
@@ -78,7 +81,7 @@ def consult_user(*entities: Entity, **extra: Any) -> User:
 
 @pytest.mark.parametrize("role", [Role.ADMINISTRADOR, Role.COORDINADOR])
 def test_usr06_admin_and_coordinator_get_200(client: Client, role: Role) -> None:
-    client.force_login(UserFactory.create(role=role))
+    login_verified(client, UserFactory.create(role=role))
     response = client.get(URL)
     assert response.status_code == 200
     assert "Usuarios" in response.content.decode()
@@ -86,7 +89,7 @@ def test_usr06_admin_and_coordinator_get_200(client: Client, role: Role) -> None
 
 @pytest.mark.parametrize("role", [Role.AGENTE, Role.SOLICITANTE, Role.CONSULTA])
 def test_usr06_other_roles_get_403(client: Client, role: Role) -> None:
-    client.force_login(UserFactory.create(role=role))
+    login_verified(client, UserFactory.create(role=role))
     assert client.get(URL).status_code == 403
 
 

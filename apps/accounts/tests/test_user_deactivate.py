@@ -12,6 +12,7 @@ from apps.accounts.rules import DEACTIVATE_USER
 from apps.accounts.selectors import UserStatus, user_status
 from apps.accounts.services import deactivate_user, reactivate_user
 from apps.accounts.tests.factories import UserFactory
+from apps.accounts.tests.mfa import login_verified
 from apps.accounts.tokens import activation_token_generator
 from apps.core.exceptions import BusinessRuleViolation
 from apps.core.models import AuditAction, AuditEvent
@@ -38,7 +39,7 @@ def admin() -> User:
 
 @pytest.fixture
 def admin_client(client: Client, admin: User) -> Client:
-    client.force_login(admin)
+    login_verified(client, admin)
     return client
 
 
@@ -164,7 +165,7 @@ def test_usr03_other_roles_rejected(client: Client, role: Role) -> None:
     actor = UserFactory.create(role=role)
     user = UserFactory.create()
     inactive = UserFactory.create(is_active=False)
-    client.force_login(actor)
+    login_verified(client, actor)
 
     assert not can(actor, DEACTIVATE_USER)
     assert client.get(deactivate_url(user)).status_code == 403
@@ -183,7 +184,7 @@ def test_usr03_other_roles_rejected(client: Client, role: Role) -> None:
 def test_usr03_coordinator_sees_no_status_buttons(client: Client) -> None:
     user = UserFactory.create()
     UserFactory.create(is_active=False)
-    client.force_login(UserFactory.create(role=Role.COORDINADOR))
+    login_verified(client, UserFactory.create(role=Role.COORDINADOR))
     listing = client.get(reverse("accounts:user_list")).content.decode()
     assert deactivate_url(user) not in listing
     assert "/reactivar/" not in listing
@@ -273,7 +274,7 @@ def test_usr03_open_session_redirects_to_login_after_deactivation(
     client: Client, admin: User
 ) -> None:
     coordinator = UserFactory.create(role=Role.COORDINADOR)
-    client.force_login(coordinator)
+    login_verified(client, coordinator)
     list_url = reverse("accounts:user_list")
     assert client.get(list_url).status_code == 200
 

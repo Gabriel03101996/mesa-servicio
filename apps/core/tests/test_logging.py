@@ -18,6 +18,7 @@ from django.http import HttpRequest, HttpResponse
 from django.test import Client
 from django.urls import path
 
+from apps.accounts.tests.mfa import login_verified
 from apps.core.logging import (
     ContextJsonFormatter,
     MaskingFilter,
@@ -143,7 +144,7 @@ def test_fnd04_request_line_carries_the_authenticated_user_id(
     client: Client, lines: Lines, make_user: Callable[..., Any]
 ) -> None:
     user = make_user()
-    client.force_login(user)
+    login_verified(client, user)
     client.get("/ping/")
     assert _by_logger(lines, "apps.request")["user_id"] == user.pk
     assert _by_logger(lines, "tests.view")["user_id"] == user.pk
@@ -329,7 +330,7 @@ def test_fnd04_text_request_line_has_path_status_and_duration(
     request_logger.addHandler(handler)
     request_logger.setLevel(logging.INFO)
     user = make_user()
-    client.force_login(user)
+    login_verified(client, user)
     try:
         rid = client.get("/ping/")["X-Request-ID"]
     finally:

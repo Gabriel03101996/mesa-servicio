@@ -90,6 +90,7 @@ django==5.2.19 \
     #   -r requirements/base.in
     #   django-axes
     #   django-celery-beat
+    #   django-otp
     #   django-simple-history
     #   django-storages
     #   django-timezone-field
@@ -108,6 +109,12 @@ django-celery-beat==2.9.0 \
 django-environ==0.14.0 \
     --hash=sha256:8dbe8a57f0a540ab8abd6f54f230de5e99e3a2c9d797cb9caecb037bca3d47d8 \
     --hash=sha256:b6c48d93b9d2ff8a3ea14099e90c35aa4f101c1b4d5f262dfee0d27b06742ed7
+    # via
+    #   -c requirements/base.txt
+    #   -r requirements/base.in
+django-otp==1.8.1 \
+    --hash=sha256:284cd8cc79a05cbcf7fc38cef93414d824a9422c88381e15f227afa94382554c \
+    --hash=sha256:983f1417df45bca6d3003ded6ecfe9b5d87b34dd09d1393aa4ce79acb476b03b
     # via
     #   -c requirements/base.txt
     #   -r requirements/base.in
@@ -266,6 +273,12 @@ s3transfer==0.19.3 \
     # via
     #   -c requirements/base.txt
     #   boto3
+segno==1.6.6 \
+    --hash=sha256:28c7d081ed0cf935e0411293a465efd4d500704072cdb039778a2ab8736190c7 \
+    --hash=sha256:e60933afc4b52137d323a4434c8340e0ce1e58cec71439e46680d4db188f11b3
+    # via
+    #   -c requirements/base.txt
+    #   -r requirements/base.in
 sentry-sdk==3.0.1 \
     --hash=sha256:f70e3b7e789e2bfbb8d5614615037ab73303647aa7f782cc442452c6289696d7 \
     --hash=sha256:feb0c131d2e497842e968f13363ef5f065f61d2517be005328766bc00e28e4b8

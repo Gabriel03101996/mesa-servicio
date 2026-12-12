@@ -14,14 +14,15 @@
 </head>
 <body hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
   <a class="visually-hidden-focusable position-absolute top-0 start-0 m-2 btn btn-light" href="#contenido">{% trans "Saltar al contenido" %}</a>
-  {# Without a session (e.g. a 404 before logging in) there is no sidebar, search, notifications or user menu. #}
+  {# Without a session (e.g. a 404 before logging in) there is no sidebar, search, notifications or user menu; #}
+  {# nor before the second factor is verified (USR-04, request.mfa_pending from MFARequiredMiddleware). #}
   <div x-data="sidebar" @keydown.escape.window="close">
-    {% if user.is_authenticated %}
+    {% if user.is_authenticated and not request.mfa_pending %}
       {% include "components/sidebar.html" %}
       <div class="sd-backdrop d-lg-none" x-show="open" x-cloak @click="close"></div>
     {% endif %}
 
-    <div class="sd-main{% if not user.is_authenticated %} sd-main--full{% endif %}">
+    <div class="sd-main{% if not user.is_authenticated or request.mfa_pending %} sd-main--full{% endif %}">
       {% include "components/topbar.html" %}
 
       <main id="contenido" class="container-fluid p-4" tabindex="-1">

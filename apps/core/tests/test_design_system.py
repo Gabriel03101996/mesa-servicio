@@ -17,6 +17,7 @@ from django.template.loader import render_to_string
 from django.test import Client, RequestFactory
 from django.urls import clear_url_caches
 
+from apps.accounts.tests.mfa import login_verified
 from apps.core import error_views
 from apps.core.tests.helpers import reload_root_urls
 
@@ -327,7 +328,7 @@ def test_fnd06_404_without_session_uses_base_without_user_menu(anon_client: Clie
 @pytest.mark.django_db
 def test_fnd06_404_with_session_shows_user_menu(anon_client: Client, make_user: Any) -> None:
     user = make_user(full_name="Ana Pérez")
-    anon_client.force_login(user)
+    login_verified(anon_client, user)
     response = anon_client.get("/no-existe/", headers={"X-Request-ID": "rid-404"})
     body = response.content.decode()
     assert response.status_code == 404

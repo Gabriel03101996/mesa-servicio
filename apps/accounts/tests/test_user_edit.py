@@ -11,6 +11,7 @@ from django.test import Client
 from apps.accounts.models import User
 from apps.accounts.services import update_user
 from apps.accounts.tests.factories import UserFactory
+from apps.accounts.tests.mfa import login_verified
 from apps.contracts.tests.factories import EntityFactory
 from apps.core.exceptions import BusinessRuleViolation
 from apps.core.models import AuditAction, AuditEvent
@@ -32,7 +33,7 @@ def admin() -> User:
 
 @pytest.fixture
 def admin_client(client: Client, admin: User) -> Client:
-    client.force_login(admin)
+    login_verified(client, admin)
     return client
 
 
@@ -154,7 +155,7 @@ def test_usr02_admin_can_edit_own_data(admin_client: Client, admin: User) -> Non
 def test_usr02_other_roles_cannot_edit(client: Client, role: Role) -> None:
     other = UserFactory.create(role=role)
     user = UserFactory.create(full_name="Intacto")
-    client.force_login(other)
+    login_verified(client, other)
     assert client.get(edit_url(user)).status_code == 403
     assert client.post(edit_url(user), data_for(user, full_name="Cambiado")).status_code == 403
     with pytest.raises(PermissionDenied):

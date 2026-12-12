@@ -9,6 +9,7 @@ from django.db import IntegrityError, connection, transaction
 from django.test import RequestFactory
 
 from apps.accounts.models import User
+from apps.accounts.tests.mfa import login_verified
 from apps.core.audit import record_event
 from apps.core.models import AuditAction, AuditEvent
 from apps.core.permissions import Role
@@ -115,7 +116,7 @@ def test_fnd04_admin_allows_neither_add_change_nor_delete(event: AuditEvent) -> 
 
 def test_fnd04_admin_urls_return_403(client, event: AuditEvent) -> None:  # type: ignore[no-untyped-def]
     superuser = User.objects.create_superuser("root@example.com", "pw-12345-xyz", full_name="R")
-    client.force_login(superuser)
+    login_verified(client, superuser)
     base = "/admin/core/auditevent/"
     assert client.get(base).status_code == 200
     assert client.get(f"{base}add/").status_code == 403

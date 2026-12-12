@@ -77,6 +77,8 @@ docker compose run --rm web python manage.py bootstrap   # carga inicial (idempo
 docker compose run --rm web python manage.py check_itil  # revisa la configuración ITIL
 # desbloquea una cuenta bloqueada por 5 intentos fallidos (USR-04); correo en minúsculas
 docker compose run --rm web python manage.py axes_reset_username <correo>
+# borra la verificación en dos pasos (MFA) de un usuario; ver «MFA de emergencia» (USR-04)
+docker compose run --rm web python manage.py reset_mfa <correo>
 docker compose run --rm web pytest        # pruebas (PostgreSQL real)
 docker compose run --rm web ruff check .  # lint
 docker compose run --rm web ruff format --check .
@@ -85,6 +87,31 @@ docker compose logs -f web                # logs
 docker compose down                       # detener (conserva los volúmenes)
 docker compose down -v                    # detener y borrar bases, Redis y firmas
 ```
+
+### Verificación en dos pasos (MFA)
+
+Administrador, Coordinador y los superusuarios deben configurar una aplicación de
+autenticación (TOTP) la primera vez que ingresan y escribir un código de 6 dígitos (o uno de
+sus 10 códigos de respaldo, de un solo uso) en cada ingreso. Los códigos equivocados cuentan
+para el bloqueo de 5 intentos y 15 minutos. El panel `/admin/` exige el segundo factor cuando
+`ADMIN_REQUIRE_OTP` es `True` (producción); en desarrollo está en `False`.
+
+Si alguien pierde el teléfono y los códigos de respaldo, un Administrador usa
+**Restablecer MFA** en la ficha del usuario. Nadie puede restablecer el suyo desde la
+aplicación, ni el de un superusuario.
+
+#### MFA de emergencia
+
+Cuando no hay otro Administrador que pueda hacerlo (por ejemplo, el único Administrador perdió
+su teléfono) o el usuario es un superusuario, alguien con acceso al servidor ejecuta:
+
+```bash
+docker compose run --rm web python manage.py reset_mfa <correo>
+```
+
+Borra la aplicación de autenticación y los códigos de respaldo del usuario; al ingresar
+deberá configurarlos de nuevo. Queda en la bitácora de auditoría como «Restablecimiento de
+MFA» sin actor y con origen `command`.
 
 ### Imagen de producción
 

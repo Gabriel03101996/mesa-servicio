@@ -45,7 +45,13 @@ def test_usr04_each_role_can_log_in(client: Client, role: Role) -> None:
     assert response.status_code == 302
     assert response["Location"] == "/"
     assert client.session[SESSION_KEY] == str(user.pk)
-    assert client.get("/").status_code == 200
+    home = client.get("/")
+    if role in (Role.ADMINISTRADOR, Role.COORDINADOR):
+        # USR-04 (part 3): the password is only the first step for these roles.
+        assert home.status_code == 302
+        assert home["Location"] == "/ingresar/mfa/configurar/"
+    else:
+        assert home.status_code == 200
 
 
 def test_usr04_email_is_case_insensitive(client: Client) -> None:

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Configurar verificación en dos pasos" %} · {{ block.super }}{% endblock %}
+{% block content %}
+<div class="sd-form-narrow mx-auto">
+  <h1 class="sd-page-title mb-3">{% trans "Configurar verificación en dos pasos" %}</h1>
+  <p>{% trans "Su rol exige un segundo factor para ingresar. Use una aplicación de autenticación en su teléfono (por ejemplo Google Authenticator, Microsoft Authenticator o FreeOTP)." %}</p>
+  <ol>
+    <li>{% trans "Escanee este código QR con la aplicación." %}</li>
+    <li>{% trans "Escriba el código de 6 dígitos que le muestra la aplicación." %}</li>
+  </ol>
+  {# USR-04: SVG generated on the server (segno), no JavaScript. #}
+  <div class="sd-mfa-qr mb-3" data-qr>{{ qr_svg }}</div>
+  <p class="mb-1">{% trans "¿No puede escanear? Ingrese esta clave a mano en la aplicación:" %}</p>
+  <p><code class="fs-5" data-secret>{{ secret }}</code></p>
+  <form method="post" action="{% url 'mfa_setup' %}" novalidate>
+    {% csrf_token %}
+    {% include "accounts/_field.html" with field=form.token %}
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    {% trans "Confirmar" as submit_label %}
+    {% include "components/button.html" with label=submit_label icon="shield-check" only %}
+  </form>
+  {% include "accounts/_mfa_logout.html" %}
+</div>
+{% endblock %}

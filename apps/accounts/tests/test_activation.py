@@ -22,6 +22,7 @@ from apps.accounts.models import User
 from apps.accounts.services import resend_activation
 from apps.accounts.tasks import activation_url
 from apps.accounts.tests.factories import UserFactory
+from apps.accounts.tests.mfa import login_verified
 from apps.accounts.tokens import activation_token_generator
 from apps.core.exceptions import BusinessRuleViolation
 from apps.core.logging import MaskingFilter, RequestContextFilter, mask
@@ -192,7 +193,7 @@ def test_usr01_resend_link_only_pending_only_admin_with_audit(
     admin = UserFactory.create(role=Role.ADMINISTRADOR)
     user = pending_user()
     old_path = link(user)
-    client.force_login(admin)
+    login_verified(client, admin)
     with django_capture_on_commit_callbacks(execute=True):
         response = client.post(resend_url(user))
     assert response.status_code == 302
@@ -215,7 +216,7 @@ def test_usr01_resend_rejected_when_not_pending(
     user = UserFactory.create() if state == "active" else pending_user(is_active=False)
     with pytest.raises(BusinessRuleViolation):
         resend_activation(user, by=admin)
-    client.force_login(admin)
+    login_verified(client, admin)
     response = client.post(resend_url(user), HTTP_REFERER=LIST_URL)
     assert response.status_code == 302
     assert not AuditEvent.objects.filter(action=AuditAction.ACTIVATION_LINK_RESENT).exists()
@@ -228,7 +229,7 @@ def test_usr01_resend_forbidden_for_other_roles(
 ) -> None:
     other = UserFactory.create(role=role)
     user = pending_user()
-    client.force_login(other)
+    login_verified(client, other)
     assert client.post(resend_url(user)).status_code == 403
     with pytest.raises(PermissionDenied):
         resend_activation(user, by=other)
@@ -236,12 +237,12 @@ def test_usr01_resend_forbidden_for_other_roles(
 
 
 def test_usr01_resend_requires_post(client: Client) -> None:
-    client.force_login(UserFactory.create(role=Role.ADMINISTRADOR))
+    login_verified(client, UserFactory.create(role=Role.ADMINISTRADOR))
     assert client.get(resend_url(pending_user())).status_code == 405
 
 
 def test_usr01_resend_button_only_for_pending_users(client: Client) -> None:
-    client.force_login(UserFactory.create(role=Role.ADMINISTRADOR))
+    login_verified(client, UserFactory.create(role=Role.ADMINISTRADOR))
     pending = pending_user()
     active = UserFactory.create()
     html = client.get(LIST_URL).content.decode()

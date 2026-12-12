@@ -47,6 +47,7 @@ class AuditAction(models.TextChoices):
     LOGOUT = "logout", _("Cierre de sesión")
     LOCKOUT = "lockout", _("Bloqueo por intentos")
     MFA_ENABLED = "mfa_enabled", _("Activación de MFA")
+    MFA_RESET = "mfa_reset", _("Restablecimiento de MFA")
     USER_CREATED = "user_created", _("Creación de usuario")
     USER_ROLE_CHANGED = "user_role_changed", _("Cambio de rol de usuario")
     USER_EMAIL_CHANGED = "user_email_changed", _("Cambio de correo de usuario")

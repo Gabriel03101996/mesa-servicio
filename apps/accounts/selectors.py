@@ -7,6 +7,7 @@ from django.db import models
 from django.db.models import Exists, OuterRef, Prefetch, Q, QuerySet
 from django.utils.http import urlsafe_base64_decode
 from django.utils.translation import gettext_lazy as _
+from django_otp.plugins.otp_totp.models import TOTPDevice
 
 from apps.contracts.models import Entity
 
@@ -98,3 +99,8 @@ def user_from_uidb64(uidb64: str) -> User | None:
     except (ValueError, TypeError, OverflowError, UnicodeDecodeError):
         return None
     return User.objects.filter(pk=pk).first()
+
+
+def has_confirmed_mfa(user: User) -> bool:
+    """USR-04: True if ``user`` finished the MFA enrollment (a confirmed TOTP device)."""
+    return bool(TOTPDevice.objects.filter(user=user, confirmed=True).exists())

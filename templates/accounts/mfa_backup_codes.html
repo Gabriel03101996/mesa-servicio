@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Códigos de respaldo" %} · {{ block.super }}{% endblock %}
+{% block content %}
+<div class="sd-form-narrow mx-auto">
+  <h1 class="sd-page-title mb-3">{% trans "Códigos de respaldo" %}</h1>
+  {% trans "Guárdelos ahora en un lugar seguro: esta es la única vez que se muestran. Cada código sirve una sola vez para ingresar si no tiene su teléfono." as warning %}
+  {% include "components/message.html" with level="warning" text=warning only %}
+  <ul class="list-unstyled row row-cols-2 g-2 my-3 font-monospace fs-5" data-backup-codes>
+    {% for code in codes %}<li class="col">{{ code }}</li>{% endfor %}
+  </ul>
+  {% trans "Ya los guardé, continuar" as continue_label %}
+  {% include "components/button.html" with label=continue_label href=next icon="arrow-right" only %}
+</div>
+{% endblock %}

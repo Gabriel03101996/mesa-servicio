@@ -101,6 +101,19 @@ def has_role(user: UserLike, *roles: str) -> bool:
     return bool(role) and role in {str(r) for r in roles}
 
 
+MFA_ROLES: frozenset[str] = frozenset({Role.ADMINISTRADOR, Role.COORDINADOR})
+
+
+def requires_mfa(user: UserLike) -> bool:
+    """USR-04: Administrador, Coordinador and superusers must verify a second factor (TOTP).
+
+    Every other role is never asked for one. Anonymous and inactive users: False.
+    """
+    if not is_active_user(user):
+        return False
+    return is_active_superuser(user) or getattr(user, "role", "") in MFA_ROLES
+
+
 def register_rule(action: str, func: Rule) -> None:
     """Register ``func(user, obj) -> bool`` as the rule for ``action``."""
     if action in _RULES:

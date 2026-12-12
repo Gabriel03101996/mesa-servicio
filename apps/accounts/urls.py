@@ -16,4 +16,7 @@ urlpatterns: list[URLPattern] = [
     path("usuarios/<int:pk>/fila/", views.user_row, name="user_row"),  # USR-03
     path("usuarios/<int:pk>/desactivar/", views.user_deactivate, name="user_deactivate"),  # USR-03
     path("usuarios/<int:pk>/reactivar/", views.user_reactivate, name="user_reactivate"),  # USR-03
+    path(
+        "usuarios/<int:pk>/restablecer-mfa/", views.user_reset_mfa, name="user_reset_mfa"
+    ),  # USR-04
 ]

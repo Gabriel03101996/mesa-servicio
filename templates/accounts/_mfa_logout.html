@@ -1,0 +1,5 @@
+{% load i18n %}{# USR-04: the only way out of the MFA pages before verifying. #}
+<form method="post" action="{% url 'logout' %}" class="mt-4">
+  {% csrf_token %}
+  <button type="submit" class="btn btn-link p-0">{% trans "Cerrar sesión" %}</button>
+</form>

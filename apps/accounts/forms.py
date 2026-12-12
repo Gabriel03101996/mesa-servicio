@@ -293,3 +293,40 @@ class DeactivateUserForm(forms.Form):
         max_length=500,
         widget=forms.Textarea(attrs={"rows": 2, "class": "form-control"}),
     )
+
+
+# --- MFA TOTP (USR-04) -----------------------------------------------------------------------
+INVALID_MFA_CODE_MESSAGE = _(
+    "El código no es válido. Revise la hora de su teléfono e intente de nuevo."
+)
+
+
+class MFASetupForm(forms.Form):
+    """USR-04: confirm the enrollment with the 6-digit code shown by the app."""
+
+    token = forms.RegexField(
+        label=_("Código de 6 dígitos"),
+        regex=r"^\s*\d{6}\s*$",
+        error_messages={"invalid": _("Escriba los 6 dígitos que muestra la aplicación.")},
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "autocomplete": "one-time-code",
+                "inputmode": "numeric",
+                "autofocus": True,
+            }
+        ),
+    )
+
+
+class MFAVerifyForm(forms.Form):
+    """USR-04: at login, a 6-digit code from the app or one of the backup codes."""
+
+    token = forms.CharField(
+        label=_("Código de verificación"),
+        max_length=32,
+        help_text=_("Los 6 dígitos de su aplicación o uno de sus códigos de respaldo."),
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "autocomplete": "one-time-code", "autofocus": True}
+        ),
+    )

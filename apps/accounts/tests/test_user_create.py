@@ -18,6 +18,7 @@ from apps.accounts.models import User
 from apps.accounts.services import create_user
 from apps.accounts.tasks import send_activation_email
 from apps.accounts.tests.factories import UserFactory
+from apps.accounts.tests.mfa import login_verified
 from apps.contracts.tests.factories import EntityFactory
 from apps.core.models import AuditAction, AuditEvent
 from apps.core.permissions import Role
@@ -42,7 +43,7 @@ def admin() -> User:
 
 @pytest.fixture
 def admin_client(client: Client, admin: User) -> Client:
-    client.force_login(admin)
+    login_verified(client, admin)
     return client
 
 
@@ -99,7 +100,7 @@ def test_usr01_other_roles_cannot_create(
     client: Client, role: Role, mocked_send: MagicMock
 ) -> None:
     other = UserFactory.create(role=role)
-    client.force_login(other)
+    login_verified(client, other)
     assert client.get(URL).status_code == 403
     assert client.post(URL, form_data()).status_code == 403
     with pytest.raises(PermissionDenied):
@@ -210,7 +211,7 @@ def test_usr01_activation_task_is_idempotent(state: str) -> None:
 def test_usr01_list_shows_create_button_only_to_admin(admin_client: Client) -> None:
     assert f'href="{URL}"' in admin_client.get(LIST_URL).content.decode()
     coordinator = Client()
-    coordinator.force_login(UserFactory.create(role=Role.COORDINADOR))
+    login_verified(coordinator, UserFactory.create(role=Role.COORDINADOR))
     html = coordinator.get(LIST_URL).content.decode()
     assert f'href="{URL}"' not in html
     assert "Editar" not in html

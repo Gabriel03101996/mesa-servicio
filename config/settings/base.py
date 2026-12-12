@@ -39,7 +39,7 @@ SITE_URL: str = env("SITE_URL").rstrip("/")  # absolute links in emails
 AUTH_USER_MODEL = "accounts.User"  # spec 8.1: custom user from the first migration
 
 DJANGO_APPS = [
-    "django.contrib.admin",
+    "apps.accounts.admin_site.MesaAdminConfig",  # django.contrib.admin + USR-04 (MFA)
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
@@ -49,6 +49,9 @@ DJANGO_APPS = [
     "django_celery_beat",  # spec 7.1: periodic tasks stored in the database
     "simple_history",  # spec 8.1, 12.5: change history of business models
     "axes",  # USR-04: lockout after repeated failed logins
+    "django_otp",  # USR-04: MFA TOTP for Administrador and Coordinador
+    "django_otp.plugins.otp_totp",
+    "django_otp.plugins.otp_static",  # USR-04: single-use backup codes
 ]
 
 # Order follows the dependency direction of spec 7.3, rule 4.
@@ -75,8 +78,10 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django_otp.middleware.OTPMiddleware",  # USR-04: request.user.is_verified()
     "simple_history.middleware.HistoryRequestMiddleware",  # after auth: records history_user
     "django.contrib.messages.middleware.MessageMiddleware",
+    "apps.accounts.middleware.MFARequiredMiddleware",  # USR-04: second factor before anything
     "apps.core.middleware.DomainErrorMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "axes.middleware.AxesMiddleware",  # last, as axes requires: turns a lockout into a 429
@@ -150,7 +155,10 @@ AUTHENTICATION_BACKENDS = [
 AXES_LOCKOUT_PARAMETERS = ["username"]
 AXES_FAILURE_LIMIT = 5
 AXES_COOLOFF_TIME = timedelta(minutes=15)
-AXES_RESET_ON_SUCCESS = True  # a correct login resets the counter
+# A correct password alone does not reset the counter: with MFA (USR-04) the 6-digit codes
+# also count, and resetting at the password step would allow 4 guesses per login forever.
+# apps.accounts.lockout resets it when the login is complete (password, plus MFA if required).
+AXES_RESET_ON_SUCCESS = False
 # Attempts during a lockout neither count nor extend it: it ends 15 minutes after the 5th
 # failure, as the message says. Unlock earlier with: manage.py axes_reset_username <email>.
 AXES_RESET_COOL_OFF_ON_FAILURE_DURING_LOCKOUT = False
@@ -159,9 +167,23 @@ AXES_USERNAME_FORM_FIELD = "username"
 AXES_USERNAME_CALLABLE = "apps.accounts.lockout.lockout_username"
 AXES_LOCKOUT_CALLABLE = "apps.accounts.lockout.lockout_response"
 AXES_HTTP_RESPONSE_CODE = 429
+# axes stores the POST data of each failed attempt; the MFA code (USR-04) is masked like the
+# password (CLAUDE.md: never store tokens).
+AXES_SENSITIVE_PARAMETERS = ["token"]
 # axes.W006 asks for the IP in AXES_LOCKOUT_PARAMETERS. USR-04 locks by user on purpose: the
 # key is only the email, so rotating IPs, user agents or cookies does not reset the counter.
 SILENCED_SYSTEM_CHECKS = ["axes.W006"]
+
+# --- MFA TOTP (USR-04): django-otp ---------------------------------------------------------
+# Required for Administrador, Coordinador and superusers (apps.core.permissions.requires_mfa).
+OTP_TOTP_ISSUER = "Mesa de servicio"  # name shown by the authenticator app; label = email
+# django-otp's own growing delays are off: failed codes count for the axes lockout instead,
+# so there is one policy (5 failures, 15 minutes) with one message.
+OTP_TOTP_THROTTLE_FACTOR = 0
+OTP_STATIC_THROTTLE_FACTOR = 0
+MFA_BACKUP_CODE_COUNT = 10
+# /admin/ requires a verified second factor for every user (dev.py turns it off).
+ADMIN_REQUIRE_OTP = True
 
 # --- Messages ------------------------------------------------------------------------------
 # Bootstrap names the error style "danger".
