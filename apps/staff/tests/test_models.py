@@ -108,9 +108,7 @@ def test_per01_duplicate_document_has_a_readable_validation_message() -> None:
     member = StaffMemberFactory.build(document_number="1 234 567")
     with pytest.raises(ValidationError) as exc:
         member.full_clean()
-    assert exc.value.message_dict["document_number"] == [
-        "Ya existe una ficha con ese número de documento."
-    ]
+    assert exc.value.message_dict["document_number"] == ["Ya existe una ficha con este documento."]
 
 
 def test_per01_editing_own_record_is_not_a_duplicate() -> None:

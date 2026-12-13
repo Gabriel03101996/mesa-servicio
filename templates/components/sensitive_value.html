@@ -1,0 +1,16 @@
+{% load i18n %}{% comment %}
+Sensitive value (PER-05). Parameter: item = {member_pk, slug, label, masked, can_view}.
+Shows ••••••1234; with permission, "Mostrar" asks the server (htmx POST, audited) for the full
+value, and the answer replaces this whole block (staff/_sensitive_revealed.html), button
+included. The full value is never in the initial page. No inline JS (CSP).
+{% endcomment %}<div id="sensible-{{ item.slug }}" class="mb-2 d-flex flex-wrap align-items-center gap-2">
+  <span class="text-body-secondary">{{ item.label|capfirst }} {% trans "actual:" %}</span>
+  <span class="font-monospace">{% if item.masked %}{{ item.masked }}{% else %}{% trans "No registrado" %}{% endif %}</span>
+  {% if item.can_view and item.masked %}
+    <button type="button" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1"
+            hx-post="{% url 'staff:member_reveal_sensitive' item.member_pk item.slug %}"
+            hx-target="#sensible-{{ item.slug }}" hx-swap="outerHTML">
+      <i class="bi bi-eye" aria-hidden="true"></i><span>{% trans "Mostrar" %}</span>
+    </button>
+  {% endif %}
+</div>

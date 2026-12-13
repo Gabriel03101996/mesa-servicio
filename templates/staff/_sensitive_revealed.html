@@ -1,0 +1,4 @@
+{% load i18n %}{# PER-05: answer of the "Mostrar" button; replaces components/sensitive_value.html. #}<div id="sensible-{{ slug }}" class="mb-2 d-flex flex-wrap align-items-center gap-2">
+  <span class="text-body-secondary">{{ label|capfirst }} {% trans "actual:" %}</span>
+  <span class="font-monospace">{{ value }}</span>
+</div>

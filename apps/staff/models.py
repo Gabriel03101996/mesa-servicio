@@ -21,6 +21,8 @@ from apps.core.models import BaseModel
 from apps.core.permissions import Role
 
 COORDINATOR_ROLES: tuple[str, ...] = (Role.ADMINISTRADOR, Role.COORDINADOR)
+# PER-05: roles whose user may be linked to a staff record.
+LINKABLE_ROLES: tuple[str, ...] = (Role.AGENTE, Role.COORDINADOR, Role.ADMINISTRADOR)
 
 
 class SupportLevel(models.TextChoices):
@@ -140,7 +142,7 @@ class StaffMember(BaseModel):
             models.UniqueConstraint(
                 fields=["document_hash"],
                 name="staff_staffmember_document_hash_uniq",
-                violation_error_message=_("Ya existe una ficha con ese número de documento."),
+                violation_error_message=_("Ya existe una ficha con este documento."),
             ),
             models.CheckConstraint(
                 condition=Q(document_hash__regex=r"^[0-9a-f]{64}$"),
@@ -180,7 +182,7 @@ class StaffMember(BaseModel):
             raise ValidationError(
                 {
                     "document_number": ValidationError(
-                        _("Ya existe una ficha con ese número de documento."),
+                        _("Ya existe una ficha con este documento."),
                         code="document_duplicate",
                     )
                 }

@@ -146,7 +146,7 @@ def test_per01_add_form_accepts_document_and_rejects_duplicate(
     duplicate = {**data, "full_name": "Otro", "document_number": "1 098 765 432"}
     response = superuser_client.post(url, duplicate)
     assert response.status_code == 200
-    assert "Ya existe una ficha con ese número de documento." in response.content.decode()
+    assert "Ya existe una ficha con este documento." in response.content.decode()
     assert not StaffMember.objects.filter(full_name="Otro").exists()
 
 

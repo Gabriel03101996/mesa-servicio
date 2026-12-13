@@ -34,6 +34,8 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("ingresar/mfa/codigos-respaldo/", mfa_backup_codes, name="mfa_backup_codes"),
     path("ingresar/mfa/verificar/", mfa_verify, name="mfa_verify"),
     path("administracion/", include("apps.accounts.urls")),
+    # PER-01, PER-05: staff records.
+    path("personal/", include("apps.staff.urls")),
     # USR-01: public page of the activation link emailed to a new user.
     path("activar/<str:uidb64>/<str:token>/", activate, name="activate"),
     # USR-05: public password reset (link valid 1 hour, single use).

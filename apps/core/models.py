@@ -64,6 +64,8 @@ class AuditAction(models.TextChoices):
     ATTACHMENT_DOWNLOADED = "attachment_downloaded", _("Descarga de anexo")
     SENSITIVE_DATA_VIEWED = "sensitive_data_viewed", _("Consulta de datos sensibles")
     REJECTED_INBOX_ACTION = "rejected_inbox_action", _("Acción en bandeja de rechazados")
+    STAFF_CREATED = "staff_created", _("Creación de ficha de personal")
+    STAFF_UPDATED = "staff_updated", _("Edición de ficha de personal")
 
 
 def _append_only() -> NoReturn:

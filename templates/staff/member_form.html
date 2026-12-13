@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% if is_new %}{% trans "Nuevo integrante" %}{% else %}{% trans "Editar ficha" %}{% endif %} · {{ block.super }}{% endblock %}
+{% block content %}
+{# PER-01, PER-05: the view calls services.create_staff_member / services.update_staff_member. #}
+<form method="post" novalidate>
+  {% csrf_token %}
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <h1 class="sd-page-title mb-0">{% if is_new %}{% trans "Nuevo integrante" %}{% else %}{% blocktrans with name=member.full_name %}Editar ficha: {{ name }}{% endblocktrans %}{% endif %}</h1>
+    {# Spec 6.1 rule 1: the main action at the top right. #}
+    {% if is_new %}{% trans "Crear ficha" as submit_label %}{% else %}{% trans "Guardar" as submit_label %}{% endif %}
+    {% include "components/button.html" with label=submit_label icon="check-lg" only %}
+  </div>
+
+  <div class="sd-form-narrow">
+    {% if form.non_field_errors %}
+      {% for error in form.non_field_errors %}
+        {% include "components/message.html" with level="error" text=error only %}
+      {% endfor %}
+    {% endif %}
+
+    {% include "accounts/_field.html" with field=form.full_name %}
+
+    <fieldset class="mb-3">
+      <legend class="sd-block-title">{% trans "Datos sensibles" %}</legend>
+      {% if not is_new %}
+        {% for item in sensitive_items %}
+          {% include "components/sensitive_value.html" with item=item only %}
+        {% endfor %}
+      {% endif %}
+      {% include "accounts/_field.html" with field=form.document_number %}
+      {% include "accounts/_field.html" with field=form.personal_phone %}
+    </fieldset>
+
+    {% include "accounts/_field.html" with field=form.position %}
+    {% include "accounts/_field.html" with field=form.level %}
+    {% include "accounts/_field.html" with field=form.hire_date %}
+    {% include "accounts/_field.html" with field=form.groups %}
+
+    {# Spec 6.1 rule 5: optional fields folded under "Más detalles". #}
+    <details class="mb-3"{% if form.skills.errors or form.work_email.errors or form.work_phone.errors or form.user.errors %} open{% endif %}>
+      <summary class="mb-2">{% trans "Más detalles" %}</summary>
+      {% include "accounts/_field.html" with field=form.skills %}
+      {% include "accounts/_field.html" with field=form.work_email %}
+      {% include "accounts/_field.html" with field=form.work_phone %}
+      {% include "accounts/_field.html" with field=form.user %}
+    </details>
+  </div>
+</form>
+{% endblock %}
