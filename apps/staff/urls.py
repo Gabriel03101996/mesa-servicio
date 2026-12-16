@@ -14,4 +14,10 @@ urlpatterns: list[URLPattern] = [
         views.member_reveal_sensitive,
         name="member_reveal_sensitive",
     ),  # PER-05
+    path("<int:pk>/ausencias/nueva/", views.absence_create, name="absence_create"),  # PER-02
+    path(
+        "<int:pk>/ausencias/<int:absence_pk>/cancelar/",
+        views.absence_cancel,
+        name="absence_cancel",
+    ),  # PER-02
 ]

@@ -10,9 +10,11 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from django.conf import settings
+from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import DateRangeField, RangeOperators
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Func, Q, Value
 from django.utils.translation import gettext_lazy as _
 from simple_history.models import HistoricalRecords
 
@@ -36,6 +38,24 @@ class SupportLevel(models.TextChoices):
 class StaffStatus(models.TextChoices):
     ACTIVE = "active", _("Activo")
     RETIRED = "retired", _("Retirado")
+
+
+class AbsenceKind(models.TextChoices):
+    """Kinds of staff absence (PER-02). The kind may reveal health data: it is shown only
+    with ``staff.view_sensitive`` and never audited."""
+
+    VACATION = "vacation", _("Vacaciones")
+    SICK_LEAVE = "sick_leave", _("Incapacidad")
+    PERMIT = "permit", _("Permiso")
+    TRAINING = "training", _("Capacitación")
+    OTHER = "other", _("Otro")
+
+
+class DateRange(Func):
+    """PostgreSQL ``daterange(lower, upper, bounds)``, used by the absence exclusion."""
+
+    function = "daterange"
+    output_field = DateRangeField()
 
 
 class SupportGroup(BaseModel):
@@ -225,3 +245,79 @@ class CategoryRouting(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.category} → {self.group}"
+
+
+ABSENCE_OVERLAP_MESSAGE = _("Ya existe una ausencia en esas fechas")
+
+
+class Absence(BaseModel):
+    """Absence of a staff member (PER-02; spec 8.2). Cancelled, never deleted.
+
+    Both dates are inclusive. The database rejects two non-cancelled absences of the same
+    person whose ranges share any day, including touching ends (GiST exclusion, btree_gist).
+    """
+
+    staff_member = models.ForeignKey(
+        StaffMember,
+        verbose_name=_("integrante"),
+        on_delete=models.PROTECT,
+        related_name="absences",
+    )
+    start_date = models.DateField(_("desde"))
+    end_date = models.DateField(_("hasta"))
+    kind = models.CharField(_("tipo"), max_length=20, choices=AbsenceKind.choices)
+    note = models.TextField(_("nota"), blank=True)
+    is_cancelled = models.BooleanField(_("cancelada"), default=False)
+    cancelled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("cancelada por"),
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+        editable=False,
+    )
+    cancelled_at = models.DateTimeField(_("cancelada el"), null=True, blank=True, editable=False)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        verbose_name = _("ausencia")
+        verbose_name_plural = _("ausencias")
+        ordering = ("start_date", "pk")
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.CheckConstraint(
+                condition=Q(end_date__gte=F("start_date")),
+                name="staff_absence_end_after_start",
+                violation_error_message=_(
+                    "La fecha final no puede ser anterior a la fecha inicial."
+                ),
+            ),
+            models.CheckConstraint(
+                condition=Q(kind__in=AbsenceKind.values),
+                name="staff_absence_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(is_cancelled=False, cancelled_at__isnull=True, cancelled_by__isnull=True)
+                    | Q(is_cancelled=True, cancelled_at__isnull=False, cancelled_by__isnull=False)
+                ),
+                name="staff_absence_cancel_consistent",
+            ),
+            ExclusionConstraint(
+                name="staff_absence_no_overlap",
+                index_type="GIST",
+                expressions=[
+                    ("staff_member", RangeOperators.EQUAL),
+                    (
+                        DateRange("start_date", "end_date", Value("[]")),
+                        RangeOperators.OVERLAPS,
+                    ),
+                ],
+                condition=Q(is_cancelled=False),
+                violation_error_message=ABSENCE_OVERLAP_MESSAGE,
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.staff_member} {self.start_date:%d/%m/%Y} - {self.end_date:%d/%m/%Y}"

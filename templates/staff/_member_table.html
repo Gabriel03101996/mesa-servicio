@@ -23,7 +23,7 @@
           <td>{{ member.get_level_display }}</td>
           <td>{% for group in member.groups.all %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
           <td>{% for skill in member.skills.all %}{{ skill.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
-          <td>{% include "staff/_status_badge.html" with member=member only %}</td>
+          <td>{% include "staff/_status_badge.html" with member=member only %} {% include "staff/_absent_badge.html" with member=member only %}</td>
         </tr>
       {% endfor %}
       </tbody>

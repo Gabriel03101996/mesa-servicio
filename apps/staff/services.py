@@ -12,18 +12,29 @@ from collections.abc import Iterable
 from typing import Any
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import HttpRequest
+from django.utils import timezone
+from django.utils.encoding import force_str
 from django.utils.translation import gettext_lazy as _
 
 from apps.accounts.models import User
 from apps.catalog.models import Service
 from apps.core.audit import record_event
+from apps.core.exceptions import BusinessRuleViolation
 from apps.core.fields import blind_index, normalize_for_index
 from apps.core.models import AuditAction
 from apps.core.permissions import ensure_can
-from apps.staff.models import LINKABLE_ROLES, StaffMember, SupportGroup
-from apps.staff.rules import CREATE_MEMBER, EDIT_MEMBER, VIEW_SENSITIVE
+from apps.staff.models import (
+    ABSENCE_OVERLAP_MESSAGE,
+    LINKABLE_ROLES,
+    Absence,
+    StaffMember,
+    StaffStatus,
+    SupportGroup,
+)
+from apps.staff.rules import CREATE_MEMBER, EDIT_MEMBER, MANAGE_ABSENCES, VIEW_SENSITIVE
+from apps.staff.selectors import bogota_date
 
 DOCUMENT_MIN_LENGTH = 5
 DOCUMENT_MAX_LENGTH = 15
@@ -253,3 +264,106 @@ def record_document_search(
             detail={"document_last4": document_tail[-4:]},
             request=request,
         )
+
+
+# --- Absences (PER-02) ----------------------------------------------------------------------
+
+ABSENCE_END_BEFORE_START_MESSAGE = _("La fecha final no puede ser anterior a la fecha inicial.")
+ABSENCE_RETIRED_MESSAGE = _("No se pueden registrar ausencias de personal retirado.")
+ABSENCE_ALREADY_CANCELLED_MESSAGE = _("Esta ausencia ya estaba cancelada.")
+ABSENCE_FINISHED_MESSAGE = _("No se puede cancelar una ausencia que ya terminó.")
+_OVERLAP_CONSTRAINT = "staff_absence_no_overlap"
+
+
+def _overlap_error() -> ValidationError:
+    return ValidationError(ABSENCE_OVERLAP_MESSAGE, code="absence_overlap")
+
+
+def _absence_audit_detail(absence: Absence) -> dict[str, Any]:
+    """Dates only: the kind and the note may be health data (spec 12.4, 12.5)."""
+    return {
+        "staff_member_id": absence.staff_member_id,
+        "start_date": absence.start_date.isoformat(),
+        "end_date": absence.end_date.isoformat(),
+    }
+
+
+@transaction.atomic
+def create_absence(
+    member: StaffMember,
+    *,
+    by: User,
+    start_date: dt.date,
+    end_date: dt.date,
+    kind: str,
+    note: str = "",
+) -> Absence:
+    """PER-02: register an absence (both dates inclusive; past dates allowed).
+
+    Locking the staff record serializes concurrent registrations for the same person; the
+    exclusion constraint stays as the last line in the database.
+    """
+    ensure_can(by, MANAGE_ABSENCES, member)
+    locked = StaffMember.objects.select_for_update().get(pk=member.pk)
+    if locked.status != StaffStatus.ACTIVE:
+        raise BusinessRuleViolation(
+            force_str(ABSENCE_RETIRED_MESSAGE), code="absence_member_retired"
+        )
+    if end_date < start_date:
+        raise ValidationError(
+            {"end_date": ValidationError(ABSENCE_END_BEFORE_START_MESSAGE, code="end_before_start")}
+        )
+    overlapping = Absence.objects.filter(
+        staff_member=locked,
+        is_cancelled=False,
+        start_date__lte=end_date,
+        end_date__gte=start_date,
+    )
+    if overlapping.exists():
+        raise _overlap_error()
+    absence = Absence(
+        staff_member=locked,
+        start_date=start_date,
+        end_date=end_date,
+        kind=kind,
+        note=note.strip(),
+        created_by=by,
+        updated_by=by,
+    )
+    # Constraints were checked above; the exclusion one is not validated in Python.
+    absence.full_clean(validate_constraints=False)
+    try:
+        with transaction.atomic():
+            absence.save()
+    except IntegrityError as exc:
+        if _OVERLAP_CONSTRAINT in str(exc):
+            raise _overlap_error() from exc
+        raise
+    record_event(
+        AuditAction.ABSENCE_CREATED, actor=by, obj=absence, detail=_absence_audit_detail(absence)
+    )
+    return absence
+
+
+@transaction.atomic
+def cancel_absence(absence: Absence, *, by: User) -> Absence:
+    """PER-02: cancel a current or future absence; finished ones stay as history."""
+    ensure_can(by, MANAGE_ABSENCES, absence.staff_member)
+    locked = Absence.objects.select_for_update().get(pk=absence.pk)
+    if locked.is_cancelled:
+        raise BusinessRuleViolation(
+            force_str(ABSENCE_ALREADY_CANCELLED_MESSAGE), code="absence_already_cancelled"
+        )
+    if locked.end_date < bogota_date():
+        raise BusinessRuleViolation(force_str(ABSENCE_FINISHED_MESSAGE), code="absence_finished")
+    locked.is_cancelled = True
+    locked.cancelled_by = by
+    locked.cancelled_at = timezone.now()
+    locked.updated_by = by
+    locked.save(
+        update_fields=["is_cancelled", "cancelled_by", "cancelled_at", "updated_by", "updated_at"]
+    )
+    record_event(
+        AuditAction.ABSENCE_CANCELLED, actor=by, obj=locked, detail=_absence_audit_detail(locked)
+    )
+    return locked

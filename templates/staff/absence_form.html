@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Registrar ausencia" %} · {{ member.full_name }} · {{ block.super }}{% endblock %}
+{% block content %}
+{# PER-02: the view calls services.create_absence. #}
+<nav aria-label="{% trans 'Ruta de navegación' %}" class="mb-2">
+  <a href="{% url 'staff:member_detail' member.pk %}"><i class="bi bi-arrow-left" aria-hidden="true"></i> {% trans "Volver a la ficha" %}</a>
+</nav>
+<form method="post" novalidate>
+  {% csrf_token %}
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <h1 class="sd-page-title mb-0">{% blocktrans with name=member.full_name %}Registrar ausencia: {{ name }}{% endblocktrans %}</h1>
+    {% trans "Registrar" as submit_label %}
+    {% include "components/button.html" with label=submit_label icon="check-lg" only %}
+  </div>
+  <div class="sd-form-narrow">
+    {% for error in form.non_field_errors %}
+      {% include "components/message.html" with level="error" text=error only %}
+    {% endfor %}
+    {% include "accounts/_field.html" with field=form.start_date %}
+    {% include "accounts/_field.html" with field=form.end_date %}
+    {% include "accounts/_field.html" with field=form.kind %}
+    {% include "accounts/_field.html" with field=form.note %}
+  </div>
+</form>
+{% endblock %}

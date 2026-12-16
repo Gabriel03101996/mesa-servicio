@@ -20,7 +20,7 @@
     <h2 id="datos-trabajo" class="sd-block-title">{% trans "Datos de trabajo" %}</h2>
     <dl class="row mb-0">
       <dt class="col-sm-4">{% trans "Estado" %}</dt>
-      <dd class="col-sm-8">{% include "staff/_status_badge.html" with member=member only %}</dd>
+      <dd class="col-sm-8">{% include "staff/_status_badge.html" with member=member only %} {% include "staff/_absent_badge.html" with member=member only %}</dd>
       <dt class="col-sm-4">{% trans "Cargo" %}</dt>
       <dd class="col-sm-8">{{ member.position }}</dd>
       <dt class="col-sm-4">{% trans "Nivel" %}</dt>
@@ -46,6 +46,46 @@
     {% for item in sensitive_items %}
       {% include "components/sensitive_value.html" with item=item only %}
     {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if can_manage_absences %}{# PER-02: Administrador and Coordinador; kind and note only with staff.view_sensitive. #}
+  <section class="mb-4" aria-labelledby="ausencias">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+      <h2 id="ausencias" class="sd-block-title mb-0">{% trans "Ausencias" %}</h2>
+      {% if can_add_absence %}
+        {% url 'staff:absence_create' member.pk as absence_url %}
+        {% trans "Registrar ausencia" as absence_label %}
+        {% include "components/button.html" with label=absence_label href=absence_url icon="calendar-plus" variant="secondary" only %}
+      {% endif %}
+    </div>
+    {% if absences %}
+    <div class="table-responsive">
+      <table class="table align-middle">
+        <caption class="visually-hidden">{% trans "Ausencias actuales y próximas" %}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{% trans "Desde" %}</th>
+            <th scope="col">{% trans "Hasta" %}</th>
+            {% if show_absence_details %}<th scope="col">{% trans "Tipo" %}</th><th scope="col">{% trans "Nota" %}</th>{% endif %}
+            <th scope="col"><span class="visually-hidden">{% trans "Acciones" %}</span></th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for absence in absences %}
+          <tr data-absence-row>
+            <td>{{ absence.start_date|date:"d/m/Y" }}</td>
+            <td>{{ absence.end_date|date:"d/m/Y" }}</td>
+            {% if show_absence_details %}<td>{{ absence.get_kind_display }}</td><td>{{ absence.note|default:"—" }}</td>{% endif %}
+            <td class="text-end"><a class="btn btn-sm btn-outline-danger" href="{% url 'staff:absence_cancel' member.pk absence.pk %}">{% trans "Cancelar" %}</a></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <p class="text-body-secondary mb-0">{% trans "Sin ausencias actuales ni próximas." %}</p>
+    {% endif %}
   </section>
   {% endif %}
 </div>

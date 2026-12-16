@@ -23,11 +23,19 @@ from django.views.generic import FormView, UpdateView
 from apps.core.mixins import DomainErrorFormMixin
 from apps.core.permissions import PermissionRequiredMixin, can, permission_required
 
-from .forms import StaffFilterForm, StaffMemberForm
-from .models import StaffMember
-from .rules import CREATE_MEMBER, EDIT_MEMBER, LIST_MEMBERS, VIEW_SENSITIVE
-from .selectors import list_staff, mask_sensitive, staff_with_relations
+from .forms import AbsenceForm, StaffFilterForm, StaffMemberForm
+from .models import Absence, StaffMember, StaffStatus
+from .rules import CREATE_MEMBER, EDIT_MEMBER, LIST_MEMBERS, MANAGE_ABSENCES, VIEW_SENSITIVE
+from .selectors import (
+    list_staff,
+    mask_sensitive,
+    staff_with_relations,
+    upcoming_absences,
+    with_absent_until,
+)
 from .services import (
+    cancel_absence,
+    create_absence,
     create_staff_member,
     record_document_search,
     reveal_sensitive_value,
@@ -117,11 +125,18 @@ def member_list(request: HttpRequest) -> HttpResponse:
 @permission_required(LIST_MEMBERS)
 def member_detail(request: HttpRequest, pk: int) -> HttpResponse:
     """PER-03: read-only staff record. Sensitive data (PER-05) only with its permission;
-    the current load arrives with T43."""
-    member = get_object_or_404(staff_with_relations(), pk=pk)
+    the current load arrives with T43. PER-02: everyone sees "Ausente hasta"; the absences
+    section only with ``staff.manage_absences``, its kind and note only with
+    ``staff.view_sensitive``."""
+    member = get_object_or_404(with_absent_until(staff_with_relations()), pk=pk)
+    can_manage_absences = can(request.user, MANAGE_ABSENCES, member)
     context = {
         "member": member,
         "can_edit": can(request.user, EDIT_MEMBER, member),
+        "can_manage_absences": can_manage_absences,
+        "can_add_absence": can_manage_absences and member.status == StaffStatus.ACTIVE,
+        "absences": list(upcoming_absences(member)) if can_manage_absences else [],
+        "show_absence_details": can(request.user, VIEW_SENSITIVE, member),
         "sensitive_items": (
             sensitive_items(request, member) if can(request.user, VIEW_SENSITIVE, member) else []
         ),
@@ -205,3 +220,54 @@ def member_reveal_sensitive(request: HttpRequest, pk: int, field: str) -> HttpRe
         "label": _label(field_name),
     }
     return render(request, "staff/_sensitive_revealed.html", context)
+
+
+@method_decorator(login_required, name="dispatch")
+class AbsenceCreateView(PermissionRequiredMixin, DomainErrorFormMixin, FormView):
+    """PER-02: Administrador and Coordinador register an absence from the staff record."""
+
+    permission_action = MANAGE_ABSENCES
+    form_class = AbsenceForm
+    template_name = "staff/absence_form.html"
+
+    def setup(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
+        # setup(), not dispatch(): DomainErrorMiddleware calls it before handle_domain_error.
+        super().setup(request, *args, **kwargs)
+        self.member = get_object_or_404(StaffMember, pk=kwargs["pk"])
+
+    def get_permission_object(self) -> StaffMember:
+        return self.member
+
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
+        return super().get_context_data(member=self.member, **kwargs)
+
+    def form_valid(self, form: AbsenceForm) -> HttpResponse:
+        try:
+            create_absence(self.member, by=self.request.user, **form.cleaned_data)  # type: ignore[arg-type]
+        except ValidationError as exc:
+            form.add_error(None, exc)
+            return self.form_invalid(form)
+        messages.success(self.request, _("Ausencia registrada."))
+        return redirect("staff:member_detail", pk=self.member.pk)
+
+
+absence_create = AbsenceCreateView.as_view()
+
+
+@login_required
+@permission_required(MANAGE_ABSENCES)
+def absence_cancel(request: HttpRequest, pk: int, absence_pk: int) -> HttpResponse:
+    """PER-02: confirmation page (GET) and cancellation (POST) of an absence."""
+    absence = get_object_or_404(
+        Absence.objects.select_related("staff_member"), pk=absence_pk, staff_member_id=pk
+    )
+    if request.method == "POST":
+        cancel_absence(absence, by=request.user)  # type: ignore[arg-type]
+        messages.success(request, _("Ausencia cancelada."))
+        return redirect("staff:member_detail", pk=pk)
+    context = {
+        "absence": absence,
+        "member": absence.staff_member,
+        "show_absence_details": can(request.user, VIEW_SENSITIVE, absence.staff_member),
+    }
+    return render(request, "staff/absence_cancel.html", context)

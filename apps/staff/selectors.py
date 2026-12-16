@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from dataclasses import dataclass
 
-from django.db.models import Prefetch, Q, QuerySet
+from django.db.models import Exists, OuterRef, Prefetch, Q, QuerySet, Subquery
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.catalog.models import Category, Service
@@ -14,8 +16,10 @@ from apps.core.permissions import UserLike, can
 from apps.staff.models import (
     COORDINATOR_ROLES,
     LINKABLE_ROLES,
+    Absence,
     CategoryRouting,
     StaffMember,
+    StaffStatus,
     SupportGroup,
 )
 from apps.staff.rules import VIEW_SENSITIVE
@@ -121,7 +125,7 @@ def list_staff(
     ``document_deferred`` says the text was left unsearched. The query count does not grow
     with the rows (RNF-02).
     """
-    members = staff_with_relations()
+    members = with_absent_until(staff_with_relations())
     search = search.strip()
     document_tail = ""
     document_deferred = False
@@ -151,3 +155,64 @@ def list_staff(
         document_tail=document_tail,
         document_deferred=document_deferred,
     )
+
+
+# --- Absences (PER-02) ----------------------------------------------------------------------
+
+
+def bogota_date(on_date: dt.date | dt.datetime | None = None) -> dt.date:
+    """The calendar day in Bogotá (spec 7.3 rule 6): today when ``None``; an aware datetime is
+    converted first, so 22:00 in Bogotá is still that day although UTC is already the next."""
+    if on_date is None:
+        return timezone.localdate()
+    if isinstance(on_date, dt.datetime):
+        return timezone.localtime(on_date).date()
+    return on_date
+
+
+def _covering_absences(on_date: dt.date) -> QuerySet[Absence]:
+    """Non-cancelled absences that include ``on_date`` (both ends inclusive)."""
+    return Absence.objects.filter(
+        is_cancelled=False, start_date__lte=on_date, end_date__gte=on_date
+    )
+
+
+def is_available(staff_member: StaffMember, on_date: dt.date | dt.datetime | None = None) -> bool:
+    """PER-02: active and not absent on ``on_date`` (Bogotá day; today by default)."""
+    if staff_member.status != StaffStatus.ACTIVE:
+        return False
+    day = bogota_date(on_date)
+    return not _covering_absences(day).filter(staff_member=staff_member).exists()
+
+
+def available_members(
+    group: SupportGroup, on_date: dt.date | dt.datetime | None = None
+) -> QuerySet[StaffMember]:
+    """PER-02, for TKT-03: active members of ``group`` not absent on ``on_date`` (Bogotá)."""
+    day = bogota_date(on_date)
+    absent = _covering_absences(day).filter(staff_member=OuterRef("pk"))
+    return (
+        StaffMember.objects.filter(groups=group, status=StaffStatus.ACTIVE)
+        .exclude(Exists(absent))
+        .order_by("full_name", "pk")
+    )
+
+
+def with_absent_until(
+    members: QuerySet[StaffMember], on_date: dt.date | dt.datetime | None = None
+) -> QuerySet[StaffMember]:
+    """Annotate ``absent_until``: last day of the absence covering ``on_date`` (Bogotá), or
+    ``None``. A subquery, so the directory's query count does not grow (RNF-02)."""
+    day = bogota_date(on_date)
+    covering = _covering_absences(day).filter(staff_member=OuterRef("pk")).order_by("-end_date")
+    return members.annotate(absent_until=Subquery(covering.values("end_date")[:1]))
+
+
+def upcoming_absences(
+    member: StaffMember, on_date: dt.date | dt.datetime | None = None
+) -> QuerySet[Absence]:
+    """PER-02: current and future non-cancelled absences of ``member``, by start date."""
+    day = bogota_date(on_date)
+    return Absence.objects.filter(
+        staff_member=member, is_cancelled=False, end_date__gte=day
+    ).order_by("start_date", "pk")

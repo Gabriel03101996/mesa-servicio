@@ -13,7 +13,7 @@ from django import forms
 from django.utils.translation import gettext_lazy as _
 
 from apps.catalog.models import Service
-from apps.staff.models import StaffMember, StaffStatus, SupportGroup, SupportLevel
+from apps.staff.models import AbsenceKind, StaffMember, StaffStatus, SupportGroup, SupportLevel
 from apps.staff.selectors import linkable_users
 from apps.staff.services import normalize_document
 
@@ -186,3 +186,42 @@ class StaffFilterForm(forms.Form):
             choice = data.get(name)
             params[name] = choice.pk if choice is not None else ""
         return {name: str(value) for name, value in params.items() if value}
+
+
+NOTE_MAX_LENGTH = 500
+
+
+class AbsenceForm(forms.Form):
+    """PER-02: register an absence; ``services.create_absence`` saves it."""
+
+    start_date = forms.DateField(
+        label=_("Desde"),
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"),
+    )
+    end_date = forms.DateField(
+        label=_("Hasta"),
+        help_text=_("Incluye el último día de la ausencia."),
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"),
+    )
+    kind = forms.ChoiceField(
+        label=_("Tipo"),
+        choices=AbsenceKind.choices,
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    note = forms.CharField(
+        label=_("Nota"),
+        required=False,
+        max_length=NOTE_MAX_LENGTH,
+        strip=True,
+        help_text=_("Opcional. Solo la ven Administrador y Coordinador."),
+        widget=forms.Textarea(attrs={"class": "form-control", "rows": 3}),
+    )
+
+    def clean(self) -> dict[str, Any]:
+        cleaned: dict[str, Any] = super().clean() or {}
+        start, end = cleaned.get("start_date"), cleaned.get("end_date")
+        if start and end and end < start:
+            self.add_error(
+                "end_date", _("La fecha final no puede ser anterior a la fecha inicial.")
+            )
+        return cleaned

@@ -5,11 +5,19 @@ from __future__ import annotations
 import datetime as dt
 
 import factory
+from django.utils import timezone
 
 from apps.accounts.tests.factories import UserFactory
 from apps.catalog.tests.factories import CategoryFactory
 from apps.core.permissions import Role
-from apps.staff.models import CategoryRouting, StaffMember, SupportGroup, SupportLevel
+from apps.staff.models import (
+    Absence,
+    AbsenceKind,
+    CategoryRouting,
+    StaffMember,
+    SupportGroup,
+    SupportLevel,
+)
 
 
 class SupportGroupFactory(factory.django.DjangoModelFactory[SupportGroup]):
@@ -39,3 +47,15 @@ class CategoryRoutingFactory(factory.django.DjangoModelFactory[CategoryRouting])
 
     category = factory.SubFactory(CategoryFactory)
     group = factory.SubFactory(SupportGroupFactory)
+
+
+class AbsenceFactory(factory.django.DjangoModelFactory[Absence]):
+    """PER-02. Dates relative to today (Bogotá) so tests never become time bombs."""
+
+    class Meta:
+        model = Absence
+
+    staff_member = factory.SubFactory(StaffMemberFactory)
+    start_date = factory.LazyFunction(timezone.localdate)
+    end_date = factory.LazyAttribute(lambda o: o.start_date + dt.timedelta(days=2))
+    kind = AbsenceKind.VACATION

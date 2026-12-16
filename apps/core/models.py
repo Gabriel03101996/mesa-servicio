@@ -70,6 +70,8 @@ class AuditAction(models.TextChoices):
         "staff_document_searched",
         _("Búsqueda de personal por documento"),
     )
+    ABSENCE_CREATED = "absence_created", _("Registro de ausencia de personal")
+    ABSENCE_CANCELLED = "absence_cancelled", _("Cancelación de ausencia de personal")
 
 
 def _append_only() -> NoReturn:
