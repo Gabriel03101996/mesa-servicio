@@ -1,0 +1,67 @@
+{% load i18n %}{# PER-03: staff directory table; returned alone to htmx requests (staff.views.member_list). #}
+<div id="tabla-personal" aria-live="polite">
+{% if members %}
+  <p class="text-body-secondary mb-2">{% blocktrans count counter=page_obj.paginator.count %}{{ counter }} integrante{% plural %}{{ counter }} integrantes{% endblocktrans %}</p>
+  <div class="table-responsive">
+    <table class="table align-middle">
+      <caption class="visually-hidden">{% trans "Directorio de personal" %}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{% trans "Nombre" %}</th>
+          <th scope="col">{% trans "Cargo" %}</th>
+          <th scope="col">{% trans "Nivel" %}</th>
+          <th scope="col">{% trans "Grupos" %}</th>
+          <th scope="col">{% trans "Especialidades" %}</th>
+          <th scope="col">{% trans "Estado" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for member in members %}
+        <tr data-member-row>
+          <td><a href="{% url 'staff:member_detail' member.pk %}">{{ member.full_name }}</a></td>
+          <td>{{ member.position }}</td>
+          <td>{{ member.get_level_display }}</td>
+          <td>{% for group in member.groups.all %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
+          <td>{% for skill in member.skills.all %}{{ skill.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
+          <td>{% include "staff/_status_badge.html" with member=member only %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if page_obj.has_other_pages %}
+  <nav aria-label="{% trans 'Paginación del directorio' %}">
+    <ul class="pagination mb-0" hx-target="#tabla-personal" hx-swap="outerHTML" hx-push-url="true">
+      {% if page_obj.has_previous %}
+      <li class="page-item"><a class="page-link" href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page_obj.previous_page_number }}" hx-get="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page_obj.previous_page_number }}" rel="prev">{% trans "Anterior" %}</a></li>
+      {% else %}
+      <li class="page-item disabled"><span class="page-link">{% trans "Anterior" %}</span></li>
+      {% endif %}
+      <li class="page-item active" aria-current="page"><span class="page-link">{% blocktrans with number=page_obj.number total=page_obj.paginator.num_pages %}Página {{ number }} de {{ total }}{% endblocktrans %}</span></li>
+      {% if page_obj.has_next %}
+      <li class="page-item"><a class="page-link" href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page_obj.next_page_number }}" hx-get="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page_obj.next_page_number }}" rel="next">{% trans "Siguiente" %}</a></li>
+      {% else %}
+      <li class="page-item disabled"><span class="page-link">{% trans "Siguiente" %}</span></li>
+      {% endif %}
+    </ul>
+  </nav>
+  {% endif %}
+{% elif filter_query %}
+  {% trans "No hay integrantes con estos filtros" as empty_title %}
+  {% trans "Ninguna ficha coincide con la búsqueda o los filtros elegidos. Quite los filtros para ver todo el personal." as empty_text %}
+  {% trans "Limpiar filtros" as clear_label %}
+  {% url 'staff:member_list' as clear_url %}
+  {% include "components/empty_state.html" with title=empty_title text=empty_text action_label=clear_label action_url=clear_url icon="people" only %}
+{% else %}
+  {% trans "Aún no hay fichas de personal" as empty_title %}
+  {% if can_create %}
+    {% trans "Registre al primer integrante del equipo de soporte para verlo en el directorio." as empty_text %}
+    {% trans "Nuevo integrante" as new_label %}
+    {% url 'staff:member_create' as new_url %}
+    {% include "components/empty_state.html" with title=empty_title text=empty_text action_label=new_label action_url=new_url icon="people" only %}
+  {% else %}
+    {% trans "Un Coordinador o un Administrador debe registrar las fichas del equipo de soporte." as empty_text %}
+    {% include "components/empty_state.html" with title=empty_title text=empty_text icon="people" only %}
+  {% endif %}
+{% endif %}
+</div>

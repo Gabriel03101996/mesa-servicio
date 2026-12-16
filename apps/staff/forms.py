@@ -1,4 +1,4 @@
-"""Staff forms (PER-01, PER-05).
+"""Staff forms (PER-01, PER-03, PER-05).
 
 ``StaffMemberForm`` is never saved directly: the views pass ``service_kwargs()`` to
 ``services.create_staff_member`` or ``services.update_staff_member``. The document and the
@@ -13,7 +13,7 @@ from django import forms
 from django.utils.translation import gettext_lazy as _
 
 from apps.catalog.models import Service
-from apps.staff.models import StaffMember, SupportGroup
+from apps.staff.models import StaffMember, StaffStatus, SupportGroup, SupportLevel
 from apps.staff.selectors import linkable_users
 from apps.staff.services import normalize_document
 
@@ -117,3 +117,72 @@ class StaffMemberForm(forms.ModelForm):
             "document_number": data.get("document_number", ""),
             "personal_phone": data.get("personal_phone", ""),
         }
+
+
+class StaffFilterForm(forms.Form):
+    """PER-03: search and filters of the staff directory; they travel in the query string."""
+
+    q = forms.CharField(
+        label=_("Buscar"),
+        required=False,
+        max_length=150,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "type": "search",
+                "placeholder": _("Nombre o cargo"),
+                "autocomplete": "off",
+            }
+        ),
+    )
+    group = forms.ModelChoiceField(
+        label=_("Grupo"),
+        required=False,
+        queryset=SupportGroup.objects.filter(is_active=True).order_by("name", "pk"),
+        empty_label=_("Todos"),
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    level = forms.ChoiceField(
+        label=_("Nivel"),
+        required=False,
+        choices=[("", _("Todos")), *SupportLevel.choices],
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    skill = forms.ModelChoiceField(
+        label=_("Especialidad"),
+        required=False,
+        queryset=Service.objects.filter(is_active=True).order_by("name", "pk"),
+        empty_label=_("Todas"),
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    status = forms.ChoiceField(
+        label=_("Estado"),
+        required=False,
+        choices=[("", _("Todos")), *StaffStatus.choices],
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+
+    def filters(self) -> dict[str, Any]:
+        """Keyword arguments for ``selectors.list_staff``; invalid values are ignored.
+
+        Call after ``is_valid()``: ``cleaned_data`` keeps only the fields that validated.
+        """
+        data = getattr(self, "cleaned_data", {})
+        group = data.get("group")
+        skill = data.get("skill")
+        return {
+            "search": data.get("q", ""),
+            "group": group.pk if group is not None else None,
+            "level": data.get("level", ""),
+            "skill": skill.pk if skill is not None else None,
+            "status": data.get("status", ""),
+        }
+
+    def query_params(self) -> dict[str, str]:
+        """The valid, non-empty filters as query-string values (pagination links)."""
+        data = getattr(self, "cleaned_data", {})
+        params: dict[str, Any] = {name: data.get(name) for name in ("q", "level", "status")}
+        for name in ("group", "skill"):
+            choice = data.get(name)
+            params[name] = choice.pk if choice is not None else ""
+        return {name: str(value) for name, value in params.items() if value}

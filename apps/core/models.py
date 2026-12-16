@@ -66,6 +66,10 @@ class AuditAction(models.TextChoices):
     REJECTED_INBOX_ACTION = "rejected_inbox_action", _("Acción en bandeja de rechazados")
     STAFF_CREATED = "staff_created", _("Creación de ficha de personal")
     STAFF_UPDATED = "staff_updated", _("Edición de ficha de personal")
+    STAFF_DOCUMENT_SEARCHED = (
+        "staff_document_searched",
+        _("Búsqueda de personal por documento"),
+    )
 
 
 def _append_only() -> NoReturn:

@@ -39,9 +39,11 @@ class PageParser(HTMLParser):
         super().__init__()
         self.asset_urls: list[str] = []
         self.nav_entries: list[str] = []
+        self.disabled_nav_entries: list[str] = []
         self.htmx_config: str | None = None
         self.body_attrs: dict[str, str | None] = {}
         self._in_nav_item = False
+        self._nav_disabled = False
         self._nav_text: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -56,11 +58,15 @@ class PageParser(HTMLParser):
             self.body_attrs = attributes
         elif tag == "a" and "data-nav-item" in attributes:
             self._in_nav_item = True
+            self._nav_disabled = attributes.get("aria-disabled") == "true"
             self._nav_text = []
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "a" and self._in_nav_item:
-            self.nav_entries.append("".join(self._nav_text).strip())
+            label = "".join(self._nav_text).strip()
+            self.nav_entries.append(label)
+            if self._nav_disabled:
+                self.disabled_nav_entries.append(label)
             self._in_nav_item = False
 
     def handle_data(self, data: str) -> None:
@@ -121,11 +127,14 @@ def test_fnd06_no_script_or_link_points_to_external_domain(logged_client: Client
 
 def test_fnd06_sidebar_lists_eight_entries_in_order(logged_client: Client) -> None:
     body = logged_client.get("/").content.decode()
-    assert parse(body).nav_entries == NAV_ENTRIES
+    page = parse(body)
+    assert page.nav_entries == NAV_ENTRIES
     assert 'href="/" aria-current="page">Inicio</a>' in body
-    # Entries without a screen yet are marked disabled for assistive technology
-    # (Inicio and Administración, USR-06, have their screen).
-    assert body.count('href="#" aria-disabled="true"') == len(NAV_ENTRIES) - 2
+    # Entries without a screen yet are marked disabled for assistive technology. Inicio,
+    # Personal (PER-03) and Administración (USR-06) already have their screen.
+    assert page.disabled_nav_entries == ["Tickets", "Tareas", "Agenda", "Contratos", "Reportes"]
+    assert body.count('href="#" aria-disabled="true"') == len(page.disabled_nav_entries)
+    assert 'href="/personal/">Personal</a>' in body
     assert 'href="/administracion/usuarios/">Administración</a>' in body
 
 

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from typing import Any, cast
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
+from django.core.paginator import Paginator
 from django.db.models import Field
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.cache import patch_vary_headers
 from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
@@ -20,11 +23,18 @@ from django.views.generic import FormView, UpdateView
 from apps.core.mixins import DomainErrorFormMixin
 from apps.core.permissions import PermissionRequiredMixin, can, permission_required
 
-from .forms import StaffMemberForm
+from .forms import StaffFilterForm, StaffMemberForm
 from .models import StaffMember
-from .rules import CREATE_MEMBER, EDIT_MEMBER, VIEW_SENSITIVE
-from .selectors import mask_sensitive
-from .services import create_staff_member, reveal_sensitive_value, update_staff_member
+from .rules import CREATE_MEMBER, EDIT_MEMBER, LIST_MEMBERS, VIEW_SENSITIVE
+from .selectors import list_staff, mask_sensitive, staff_with_relations
+from .services import (
+    create_staff_member,
+    record_document_search,
+    reveal_sensitive_value,
+    update_staff_member,
+)
+
+MEMBERS_PER_PAGE = 25  # PER-03
 
 # PER-05: URL slug of each sensitive field (readable routes, spec 6.2).
 SENSITIVE_SLUGS: dict[str, str] = {
@@ -55,6 +65,58 @@ def sensitive_items(request: HttpRequest, member: StaffMember) -> list[dict[str,
         }
         for field in ("document_number", "personal_phone")
     ]
+
+
+def _is_partial_htmx(request: HttpRequest) -> bool:
+    """htmx swap of the table only; a history restore needs the full page."""
+    return (
+        request.headers.get("HX-Request") == "true"
+        and request.headers.get("HX-History-Restore-Request") != "true"
+    )
+
+
+@login_required
+@permission_required(LIST_MEMBERS)
+def member_list(request: HttpRequest) -> HttpResponse:
+    """PER-03: staff directory with search, filters (group, level, skill, status) and 25 per
+    page. A search by document (PER-05 permission only) is audited."""
+    form = StaffFilterForm(request.GET)
+    form.is_valid()  # invalid values are ignored, not reported (StaffFilterForm.filters)
+    result = list_staff(**form.filters(), user=request.user)
+    if result.document_tail:
+        record_document_search(
+            by=request.user,  # type: ignore[arg-type]
+            document_tail=result.document_tail,
+            request=request,
+        )
+    page_obj = Paginator(result.members, MEMBERS_PER_PAGE).get_page(request.GET.get("page"))
+    context = {
+        "form": form,
+        "page_obj": page_obj,
+        "members": page_obj.object_list,
+        "filter_query": urlencode(form.query_params()),
+        "can_create": can(request.user, CREATE_MEMBER),
+    }
+    template = "staff/_member_table.html" if _is_partial_htmx(request) else "staff/member_list.html"
+    response = render(request, template, context)
+    patch_vary_headers(response, ["HX-Request"])
+    return response
+
+
+@login_required
+@permission_required(LIST_MEMBERS)
+def member_detail(request: HttpRequest, pk: int) -> HttpResponse:
+    """PER-03: read-only staff record. Sensitive data (PER-05) only with its permission;
+    the current load arrives with T43."""
+    member = get_object_or_404(staff_with_relations(), pk=pk)
+    context = {
+        "member": member,
+        "can_edit": can(request.user, EDIT_MEMBER, member),
+        "sensitive_items": (
+            sensitive_items(request, member) if can(request.user, VIEW_SENSITIVE, member) else []
+        ),
+    }
+    return render(request, "staff/member_detail.html", context)
 
 
 @method_decorator([login_required, _SENSITIVE_POST], name="dispatch")

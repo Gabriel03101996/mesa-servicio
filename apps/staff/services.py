@@ -235,3 +235,21 @@ def reveal_sensitive_value(
     )
     value: str = getattr(member, field)
     return value
+
+
+def record_document_search(
+    *, by: User, document_tail: str, request: HttpRequest | None = None
+) -> None:
+    """PER-03, RNF-07: audit a directory search by identity document.
+
+    Only the last 4 digits are kept: the searched number never reaches the audit log.
+    """
+    ensure_can(by, VIEW_SENSITIVE)
+    with transaction.atomic():
+        record_event(
+            AuditAction.STAFF_DOCUMENT_SEARCHED,
+            actor=by,
+            object_type=StaffMember._meta.label_lower,
+            detail={"document_last4": document_tail[-4:]},
+            request=request,
+        )

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{{ member.full_name }} · {% trans "Personal" %} · {{ block.super }}{% endblock %}
+{% block content %}
+{# PER-03: read-only staff record; the current load (open tickets and tasks) arrives with T43. #}
+<nav aria-label="{% trans 'Ruta de navegación' %}" class="mb-2">
+  <a href="{% url 'staff:member_list' %}"><i class="bi bi-arrow-left" aria-hidden="true"></i> {% trans "Volver al directorio" %}</a>
+</nav>
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <h1 class="sd-page-title mb-0">{{ member.full_name }}</h1>
+  {% if can_edit %}{# Spec 6.3: the main action of the record is Editar. #}
+    {% url 'staff:member_edit' member.pk as edit_url %}
+    {% trans "Editar" as edit_label %}
+    {% include "components/button.html" with label=edit_label href=edit_url icon="pencil" only %}
+  {% endif %}
+</div>
+
+<div class="sd-form-narrow">
+  <section class="mb-4" aria-labelledby="datos-trabajo">
+    <h2 id="datos-trabajo" class="sd-block-title">{% trans "Datos de trabajo" %}</h2>
+    <dl class="row mb-0">
+      <dt class="col-sm-4">{% trans "Estado" %}</dt>
+      <dd class="col-sm-8">{% include "staff/_status_badge.html" with member=member only %}</dd>
+      <dt class="col-sm-4">{% trans "Cargo" %}</dt>
+      <dd class="col-sm-8">{{ member.position }}</dd>
+      <dt class="col-sm-4">{% trans "Nivel" %}</dt>
+      <dd class="col-sm-8">{{ member.get_level_display }}</dd>
+      <dt class="col-sm-4">{% trans "Grupos de soporte" %}</dt>
+      <dd class="col-sm-8">{% for group in member.groups.all %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</dd>
+      <dt class="col-sm-4">{% trans "Especialidades" %}</dt>
+      <dd class="col-sm-8">{% for skill in member.skills.all %}{{ skill.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</dd>
+      <dt class="col-sm-4">{% trans "Correo laboral" %}</dt>
+      <dd class="col-sm-8">{% if member.work_email %}<a href="mailto:{{ member.work_email }}">{{ member.work_email }}</a>{% else %}—{% endif %}</dd>
+      <dt class="col-sm-4">{% trans "Teléfono laboral" %}</dt>
+      <dd class="col-sm-8">{{ member.work_phone|default:"—" }}</dd>
+      <dt class="col-sm-4">{% trans "Fecha de ingreso" %}</dt>
+      <dd class="col-sm-8">{{ member.hire_date|date:"d/m/Y" }}</dd>
+      <dt class="col-sm-4">{% trans "Usuario vinculado" %}</dt>
+      <dd class="col-sm-8">{% if member.user %}{{ member.user.full_name }} ({{ member.user.email }}){% else %}{% trans "Sin usuario vinculado" %}{% endif %}</dd>
+    </dl>
+  </section>
+
+  {% if sensitive_items %}{# PER-05: only Administrador and Coordinador; values masked until "Mostrar" (audited). #}
+  <section class="mb-4" aria-labelledby="datos-sensibles">
+    <h2 id="datos-sensibles" class="sd-block-title">{% trans "Datos sensibles" %}</h2>
+    {% for item in sensitive_items %}
+      {% include "components/sensitive_value.html" with item=item only %}
+    {% endfor %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

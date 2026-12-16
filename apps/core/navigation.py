@@ -37,7 +37,7 @@ MENU: tuple[NavItem, ...] = (
     NavItem("tasks", _("Tareas"), None, (ADMIN, COORD, AGENT, VIEWER)),
     NavItem("agenda", _("Agenda"), None, (ADMIN, COORD, AGENT, VIEWER)),
     NavItem("contracts", _("Contratos"), None, (ADMIN, COORD, AGENT, VIEWER)),
-    NavItem("staff", _("Personal"), None, (ADMIN, COORD, AGENT)),
+    NavItem("staff", _("Personal"), "staff:member_list", (ADMIN, COORD, AGENT)),
     NavItem("reports", _("Reportes"), None, (ADMIN, COORD, AGENT, VIEWER)),
     NavItem("admin", _("Administración"), "accounts:user_list", (ADMIN, COORD)),
 )

@@ -6,9 +6,15 @@ from typing import Any
 
 from apps.core.permissions import Role, UserLike, has_role, register_rule
 
+LIST_MEMBERS = "staff.list_members"
 CREATE_MEMBER = "staff.create_member"
 EDIT_MEMBER = "staff.edit_member"
 VIEW_SENSITIVE = "staff.view_sensitive"
+
+
+def can_list_members(user: UserLike, obj: Any = None) -> bool:
+    """PER-03: Administrador, Coordinador and Agente see the directory and the records."""
+    return has_role(user, Role.ADMINISTRADOR, Role.COORDINADOR, Role.AGENTE)
 
 
 def can_create_member(user: UserLike, obj: Any = None) -> bool:
@@ -27,6 +33,7 @@ def can_view_sensitive(user: UserLike, obj: Any = None) -> bool:
 
 
 def register_rules() -> None:
+    register_rule(LIST_MEMBERS, can_list_members)
     register_rule(CREATE_MEMBER, can_create_member)
     register_rule(EDIT_MEMBER, can_edit_member)
     register_rule(VIEW_SENSITIVE, can_view_sensitive)

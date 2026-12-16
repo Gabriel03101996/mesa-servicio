@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Personal" %} · {{ block.super }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <h1 class="sd-page-title mb-0">{% trans "Personal" %}</h1>
+  {% if can_create %}{# PER-01: Administrador and Coordinador; the Agente only reads (spec 3). #}
+    {% url 'staff:member_create' as create_url %}
+    {% trans "Nuevo integrante" as create_label %}
+    {% include "components/button.html" with label=create_label href=create_url icon="person-plus" only %}
+  {% endif %}
+</div>
+
+{# PER-03: the filters travel in the URL. Without JavaScript the form reloads the page; with htmx only the table is replaced and the URL is updated. #}
+<form method="get" action="{% url 'staff:member_list' %}" class="row g-2 align-items-end mb-3" role="search"
+      aria-label="{% trans 'Filtrar personal' %}"
+      hx-get="{% url 'staff:member_list' %}" hx-target="#tabla-personal" hx-swap="outerHTML" hx-push-url="true"
+      hx-trigger="submit, input changed delay:400ms from:#id_q, change from:select">
+  {% for field in form %}
+  <div class="{% if field.name == 'q' %}col-12 col-md-3{% else %}col-6 col-md{% endif %}">
+    <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+    {{ field }}
+  </div>
+  {% endfor %}
+  <div class="col-12 col-md-auto">
+    {% trans "Filtrar" as filter_label %}
+    {% include "components/button.html" with label=filter_label icon="funnel" variant="secondary" only %}
+  </div>
+</form>
+
+{% include "staff/_member_table.html" %}
+{% endblock %}
