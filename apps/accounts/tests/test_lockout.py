@@ -80,8 +80,9 @@ def test_usr04_can_log_in_after_15_minutes_and_one_second(client: Client) -> Non
         traveller.move_to(START + dt.timedelta(minutes=15, seconds=1))
         response = log_in(client, user.email)
 
-    assert response.status_code == 302
-    assert client.session[SESSION_KEY] == str(user.pk)
+        # Inside the travel: the cache session expires 14 days after START on the fake clock.
+        assert response.status_code == 302
+        assert client.session[SESSION_KEY] == str(user.pk)
 
 
 def test_usr04_successful_login_resets_counter(client: Client) -> None:

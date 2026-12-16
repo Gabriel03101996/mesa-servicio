@@ -47,6 +47,10 @@ def enrolled_admin(client: Client) -> tuple[Any, TOTPDevice]:
     return user, make_totp_device(user)
 
 
+def is_logged_in(client: Client) -> bool:
+    return SESSION_KEY in client.session
+
+
 def is_verified(client: Client) -> bool:
     return DEVICE_ID_SESSION_KEY in client.session
 
@@ -205,7 +209,8 @@ def test_usr04_code_of_adjacent_window_is_accepted(client: Client, offset: int) 
     with time_machine.travel(START, tick=False):
         _user, device = enrolled_admin(client)
         assert verify(client, code_for(device, offset_steps=offset)).status_code == 302
-    assert is_verified(client)
+        # Inside the travel: the cache session expires 14 days after START on the fake clock.
+        assert is_verified(client)
 
 
 @pytest.mark.parametrize("offset", [-3, -2, 2, 3])
@@ -213,8 +218,10 @@ def test_usr04_code_of_another_time_window_is_rejected(client: Client, offset: i
     with time_machine.travel(START, tick=False):
         _user, device = enrolled_admin(client)
         response = verify(client, code_for(device, offset_steps=offset))
-    assert field_errors(response) == [str(INVALID_MFA_CODE_MESSAGE)]
-    assert not is_verified(client)
+        assert field_errors(response) == [str(INVALID_MFA_CODE_MESSAGE)]
+        # Inside the travel, or the expired session would make this pass for the wrong reason.
+        assert is_logged_in(client)
+        assert not is_verified(client)
 
 
 def test_usr04_code_expires_with_time(client: Client) -> None:
