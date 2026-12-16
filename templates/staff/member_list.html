@@ -12,10 +12,15 @@
 </div>
 
 {# PER-03: the filters travel in the URL. Without JavaScript the form reloads the page; with htmx only the table is replaced and the URL is updated. #}
-<form method="get" action="{% url 'staff:member_list' %}" class="row g-2 align-items-end mb-3" role="search"
+{# The form sends the "buscar" button only on an explicit submit (Enter or the button): only then is a document searched and audited (PER-05, RNF-07). #}
+{# The live search is issued by the inner div: hx-include builds FormData(form), which never carries the button. #}
+<form method="get" action="{% url 'staff:member_list' %}" class="mb-3" role="search"
       aria-label="{% trans 'Filtrar personal' %}"
       hx-get="{% url 'staff:member_list' %}" hx-target="#tabla-personal" hx-swap="outerHTML" hx-push-url="true"
-      hx-trigger="submit, input changed delay:400ms from:#id_q, change from:select">
+      hx-trigger="submit">
+  <div class="row g-2 align-items-end" data-live-search
+       hx-get="{% url 'staff:member_list' %}" hx-include="closest form"
+       hx-trigger="input changed delay:400ms from:#id_q, change from:select">
   {% for field in form %}
   <div class="{% if field.name == 'q' %}col-12 col-md-3{% else %}col-6 col-md{% endif %}">
     <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
@@ -23,8 +28,9 @@
   </div>
   {% endfor %}
   <div class="col-12 col-md-auto">
-    {% trans "Filtrar" as filter_label %}
-    {% include "components/button.html" with label=filter_label icon="funnel" variant="secondary" only %}
+    {% trans "Buscar" as search_label %}
+    {% include "components/button.html" with label=search_label icon="search" variant="secondary" name="buscar" value="1" only %}
+  </div>
   </div>
 </form>
 

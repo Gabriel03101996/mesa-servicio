@@ -76,10 +76,13 @@ def mask_sensitive(value: str) -> str:
 @dataclass(frozen=True)
 class StaffSearch:
     """Result of ``list_staff``: the records, and the last 4 digits of the document searched
-    for ("" when the search did not use the document). The caller audits that search."""
+    for ("" when the search did not use the document). The caller audits that search.
+    ``document_deferred`` is True when the text looks like a document the user may search
+    for, but ``by_document`` was False: only an explicit submit searches by document."""
 
     members: QuerySet[StaffMember]
     document_tail: str = ""
+    document_deferred: bool = False
 
 
 def looks_like_document(text: str) -> bool:
@@ -105,6 +108,7 @@ def list_staff(
     level: str = "",
     skill: int | None = None,
     status: str = "",
+    by_document: bool = False,
     user: UserLike,
 ) -> StaffSearch:
     """PER-03: staff directory filtered by group, level, skill and status.
@@ -112,19 +116,25 @@ def list_staff(
     The search matches the name or the position ignoring case and accents (PostgreSQL
     unaccent). When ``user`` may see sensitive data (PER-05) and the text looks like a
     document, it also matches the document's blind index, and ``document_tail`` says so:
-    this selector only reads, the view audits the search (spec 7.3). The query count does not
-    grow with the rows (RNF-02).
+    this selector only reads, the view audits the search (spec 7.3). The document is searched
+    only with ``by_document`` (explicit submit, not the live search while typing); without it
+    ``document_deferred`` says the text was left unsearched. The query count does not grow
+    with the rows (RNF-02).
     """
     members = staff_with_relations()
     search = search.strip()
     document_tail = ""
+    document_deferred = False
     if search:
         condition = Q(full_name__unaccent__icontains=search) | Q(
             position__unaccent__icontains=search
         )
         if looks_like_document(search) and can(user, VIEW_SENSITIVE):
-            condition |= Q(document_hash=blind_index(search))
-            document_tail = "".join(char for char in search if char.isdigit())[-VISIBLE_TAIL:]
+            if by_document:
+                condition |= Q(document_hash=blind_index(search))
+                document_tail = "".join(char for char in search if char.isdigit())[-VISIBLE_TAIL:]
+            else:
+                document_deferred = True
         members = members.filter(condition)
     if group is not None:
         members = members.filter(groups__pk=group)
@@ -136,4 +146,8 @@ def list_staff(
         members = members.filter(level=level)
     if status:
         members = members.filter(status=status)
-    return StaffSearch(members=members.order_by("full_name", "pk"), document_tail=document_tail)
+    return StaffSearch(
+        members=members.order_by("full_name", "pk"),
+        document_tail=document_tail,
+        document_deferred=document_deferred,
+    )

@@ -35,6 +35,9 @@ from .services import (
 )
 
 MEMBERS_PER_PAGE = 25  # PER-03
+# PER-03: name and value of the directory's submit button. Only an explicit submit (Enter or
+# the "Buscar" button) sends it; the live htmx search while typing never does.
+EXPLICIT_SEARCH_PARAM = "buscar"
 
 # PER-05: URL slug of each sensitive field (readable routes, spec 6.2).
 SENSITIVE_SLUGS: dict[str, str] = {
@@ -79,10 +82,17 @@ def _is_partial_htmx(request: HttpRequest) -> bool:
 @permission_required(LIST_MEMBERS)
 def member_list(request: HttpRequest) -> HttpResponse:
     """PER-03: staff directory with search, filters (group, level, skill, status) and 25 per
-    page. A search by document (PER-05 permission only) is audited."""
+    page. A search by document (PER-05 permission only) runs only on an explicit submit and is
+    audited; the live search leaves a document-like text unsearched and the table as it is."""
     form = StaffFilterForm(request.GET)
     form.is_valid()  # invalid values are ignored, not reported (StaffFilterForm.filters)
-    result = list_staff(**form.filters(), user=request.user)
+    explicit = request.GET.get(EXPLICIT_SEARCH_PARAM) == "1"
+    result = list_staff(**form.filters(), by_document=explicit, user=request.user)
+    if result.document_deferred and _is_partial_htmx(request):
+        # 204: htmx keeps the table, so a late live request cannot hide the explicit result.
+        response = HttpResponse(status=204)
+        patch_vary_headers(response, ["HX-Request"])
+        return response
     if result.document_tail:
         record_document_search(
             by=request.user,  # type: ignore[arg-type]

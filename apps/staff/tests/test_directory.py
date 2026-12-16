@@ -29,6 +29,7 @@ URL = "/personal/"
 HTMX = {"HX-Request": "true"}
 MAX_QUERIES = 20  # RNF-02
 DOCUMENT = "1098765432"
+EXPLICIT = {"buscar": "1"}  # sent only by the submit button (Enter or "Buscar")
 
 
 class RowParser(HTMLParser):
@@ -299,6 +300,20 @@ def test_per03_full_page_has_filters_in_one_row_bound_to_url(client: Client) -> 
     assert 'value="ana"' in html
 
 
+def test_per03_only_the_submit_button_marks_an_explicit_search(client: Client) -> None:
+    """The form issues only the submit; the live search comes from an inner element whose
+    hx-include (FormData of the form) never carries the button."""
+    logged(client, Role.COORDINADOR)
+    html = client.get(URL).content.decode()
+    assert 'hx-trigger="submit"' in html
+    assert 'name="buscar" value="1"' in html
+    assert "<span>Buscar</span>" in html
+    start = html.index("data-live-search")
+    live = html[start : html.index(">", start)]  # the opening tag of the live-search element
+    assert 'hx-include="closest form"' in live
+    assert 'hx-trigger="input changed delay:400ms from:#id_q, change from:select"' in live
+
+
 def test_per03_empty_state_with_filters_offers_to_clear(client: Client) -> None:
     StaffMemberFactory.create(full_name="Alguien")
     logged(client, Role.AGENTE)
@@ -351,7 +366,7 @@ def test_per03_document_search_with_permission_finds_and_audits(
     StaffMemberFactory.create(full_name="Con documento", document_number=DOCUMENT)
     StaffMemberFactory.create(full_name="Otra persona")
     user = logged(client, role)
-    assert names(client.get(URL, {"q": term}).content) == ["Con documento"]
+    assert names(client.get(URL, {"q": term, **EXPLICIT}).content) == ["Con documento"]
     event = AuditEvent.objects.get(action=AuditAction.STAFF_DOCUMENT_SEARCHED)
     assert event.actor == user
     assert event.object_type == "staff.staffmember"
@@ -361,7 +376,7 @@ def test_per03_document_search_with_permission_finds_and_audits(
 
 def test_per03_document_search_without_match_is_also_audited(client: Client) -> None:
     logged(client, Role.COORDINADOR)
-    client.get(URL, {"q": "55554444"})
+    client.get(URL, {"q": "55554444", **EXPLICIT})
     event = AuditEvent.objects.get(action=AuditAction.STAFF_DOCUMENT_SEARCHED)
     assert event.detail == {"document_last4": "4444"}
 
@@ -371,7 +386,7 @@ def test_per03_document_search_without_permission_not_matched_nor_audited(
 ) -> None:
     StaffMemberFactory.create(full_name="Con documento", document_number=DOCUMENT)
     logged(client, Role.AGENTE)
-    html = client.get(URL, {"q": DOCUMENT}).content
+    html = client.get(URL, {"q": DOCUMENT, **EXPLICIT}).content
     assert names(html) == []
     assert not AuditEvent.objects.filter(action=AuditAction.STAFF_DOCUMENT_SEARCHED).exists()
 
@@ -379,8 +394,8 @@ def test_per03_document_search_without_permission_not_matched_nor_audited(
 def test_per03_name_search_is_not_audited(client: Client) -> None:
     StaffMemberFactory.create(full_name="Ana")
     logged(client, Role.COORDINADOR)
-    client.get(URL, {"q": "ana"})
-    client.get(URL, {"q": "12345"})  # too short to be a document
+    client.get(URL, {"q": "ana", **EXPLICIT})
+    client.get(URL, {"q": "12345", **EXPLICIT})  # too short to be a document
     assert not AuditEvent.objects.filter(action=AuditAction.STAFF_DOCUMENT_SEARCHED).exists()
 
 
@@ -388,12 +403,66 @@ def test_per03_selector_reports_document_tail_only_with_permission() -> None:
     StaffMemberFactory.create(document_number=DOCUMENT)
     coordinator = UserFactory.create(role=Role.COORDINADOR)
     agent = UserFactory.create(role=Role.AGENTE)
-    with_permission = list_staff(search="1.098.765.432", user=coordinator)
-    without = list_staff(search="1.098.765.432", user=agent)
+    with_permission = list_staff(search="1.098.765.432", by_document=True, user=coordinator)
+    without = list_staff(search="1.098.765.432", by_document=True, user=agent)
     assert with_permission.document_tail == "5432"
     assert with_permission.members.count() == 1
+    assert not with_permission.document_deferred
     assert without.document_tail == ""
     assert without.members.count() == 0
+    assert not without.document_deferred
+
+
+def test_per03_selector_searches_document_only_when_asked() -> None:
+    StaffMemberFactory.create(document_number=DOCUMENT)
+    coordinator = UserFactory.create(role=Role.COORDINADOR)
+    result = list_staff(search=DOCUMENT, user=coordinator)
+    assert result.document_tail == ""
+    assert result.members.count() == 0
+    assert result.document_deferred
+
+
+def test_per03_live_document_search_neither_searches_nor_audits(client: Client) -> None:
+    """While typing, htmx sends the text without the button: no blind-index search, no
+    AuditEvent, and 204 so the table is not replaced (a late live request cannot hide the
+    result of an explicit search)."""
+    StaffMemberFactory.create(full_name="Con documento", document_number=DOCUMENT)
+    logged(client, Role.COORDINADOR)
+    response = client.get(URL, {"q": DOCUMENT}, headers=HTMX)
+    assert response.status_code == 204
+    assert response.content == b""
+    assert "HX-Request" in response["Vary"]
+    assert not AuditEvent.objects.filter(action=AuditAction.STAFF_DOCUMENT_SEARCHED).exists()
+
+
+def test_per03_explicit_document_search_with_htmx_finds_and_audits(client: Client) -> None:
+    StaffMemberFactory.create(full_name="Con documento", document_number=DOCUMENT)
+    user = logged(client, Role.COORDINADOR)
+    response = client.get(URL, {"q": DOCUMENT, **EXPLICIT}, headers=HTMX)
+    assert response.status_code == 200
+    assert names(response.content) == ["Con documento"]
+    event = AuditEvent.objects.get(action=AuditAction.STAFF_DOCUMENT_SEARCHED)
+    assert event.actor == user
+    assert event.detail == {"document_last4": "5432"}
+
+
+def test_per03_page_load_without_submit_does_not_search_document(client: Client) -> None:
+    """A URL without the button (a live search pushed to history, a pagination link) shows
+    the page but neither searches by document nor audits."""
+    StaffMemberFactory.create(full_name="Con documento", document_number=DOCUMENT)
+    logged(client, Role.COORDINADOR)
+    response = client.get(URL, {"q": DOCUMENT})
+    assert response.status_code == 200
+    assert names(response.content) == []
+    assert not AuditEvent.objects.filter(action=AuditAction.STAFF_DOCUMENT_SEARCHED).exists()
+
+
+def test_per03_live_name_search_still_updates_the_table(client: Client) -> None:
+    StaffMemberFactory.create(full_name="Ana")
+    logged(client, Role.COORDINADOR)
+    response = client.get(URL, {"q": "ana"}, headers=HTMX)
+    assert response.status_code == 200
+    assert names(response.content) == ["Ana"]
 
 
 # --- Queries (RNF-02) ---------------------------------------------------------------------
