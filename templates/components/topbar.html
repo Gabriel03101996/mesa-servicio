@@ -9,8 +9,8 @@
     <span class="visually-hidden">{% trans "Abrir o cerrar el menú" %}</span>
   </button>
 
-  {# Global search (spec 6.2, TKT-08): the "Todos" tab of the ticket list; a Solicitante, who
-     has no such tab, lands on "Mis solicitudes". #}
+  {% comment %}Global search (spec 6.2, TKT-08): the "Todos" tab of the ticket list; a Solicitante,
+     who has no such tab, lands on "Mis solicitudes".{% endcomment %}
   <form class="sd-search flex-grow-1" role="search" action="{% url 'tickets:list' %}" method="get">
     <input type="hidden" name="view" value="all">
     <label for="busqueda-global" class="visually-hidden">{% trans "Búsqueda global" %}</label>

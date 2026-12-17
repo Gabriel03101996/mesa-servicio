@@ -1,0 +1,26 @@
+{% load i18n %}{% comment %}TKT-08, TKT-07: one row of the ticket table. TKT-03: after "Tomar" (htmx)
+   the view returns this row and retargets it (HX-Retarget); a business error (e.g. someone else
+   took it first) is shown inside the agent cell by DomainErrorMiddleware. show_group: the
+   "Grupo" column, for internal staff only (not in "Mis solicitudes").{% endcomment %}
+{% with ticket=row.ticket %}
+<tr data-ticket-row id="fila-{{ ticket.pk }}">
+  <td class="text-nowrap"><a href="{% url 'tickets:detail' ticket.number %}">{{ ticket.number }}</a></td>
+  <td>{{ ticket.subject }}</td>
+  <td>{{ ticket.requester.name }}</td>
+  <td>{% include "components/priority_badge.html" with level=ticket.priority|slice:"1:" only %}</td>
+  <td>{{ ticket.get_status_display }}</td>
+  <td>{% if row.sla %}{% include "components/sla_badge.html" with state=row.sla.state remaining=row.sla.remaining only %}{% else %}—{% endif %}</td>
+  {% if show_group %}<td>{% if ticket.group %}{{ ticket.group.name }}{% else %}<span class="text-body-secondary">{% trans "Sin grupo" %}</span>{% endif %}</td>{% endif %}
+  <td id="asignado-{{ ticket.pk }}">
+    {% if ticket.assignee %}{{ ticket.assignee.full_name|default:ticket.assignee.email }}
+    {% elif can_take %}
+    <form method="post" action="{% url 'tickets:take' ticket.number %}" class="d-inline"
+          hx-post="{% url 'tickets:take' ticket.number %}" hx-target="#asignado-{{ ticket.pk }}" hx-swap="innerHTML">
+      {% csrf_token %}
+      <input type="hidden" name="version" value="{{ ticket.version }}">
+      <button type="submit" class="btn btn-sm btn-primary" data-action="take">{% trans "Tomar" %}<span class="visually-hidden"> {{ ticket.number }}</span></button>
+    </form>
+    {% else %}<span class="text-body-secondary">{% trans "Sin asignar" %}</span>{% endif %}
+  </td>
+</tr>
+{% endwith %}

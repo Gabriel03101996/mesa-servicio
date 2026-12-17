@@ -1,4 +1,5 @@
-"""Ticket, its status history and the yearly number sequences (TKT-01, TKT-06; spec 8.2).
+"""Ticket, its status and assignment history and the yearly number sequences
+(TKT-01, TKT-03, TKT-06; spec 8.2).
 
 ``contract`` (CON-02) and ``csat_score`` (TKT-10) arrive in later tasks. ``search_vector`` is
 filled by a PostgreSQL trigger (spec 8.3, migration 0002), never by Python.
@@ -264,6 +265,113 @@ class TicketStatusChange(models.Model):
 
     def delete(self, *args: Any, **kwargs: Any) -> NoReturn:
         _append_only()
+
+
+class AssignmentKind(models.TextChoices):
+    """How a ticket changed hands (TKT-03, USR-03)."""
+
+    TAKE = "take", _("Tomar")
+    ASSIGN = "assign", _("Asignar")
+    ESCALATE = "escalate", _("Escalar")
+    RELEASE = "release", _("Liberar")
+
+
+def _append_only_assignment() -> NoReturn:
+    raise PermissionDenied("TicketAssignment es solo de inserción.")
+
+
+class TicketAssignment(models.Model):
+    """One change of a ticket's group or agent (TKT-03, USR-03). Insert-only.
+
+    Feeds the assignment history of the record and the "resolved in first level without
+    escalation" indicator (spec 11.2). ``by`` is empty when the system made the change.
+    """
+
+    ticket = models.ForeignKey(
+        Ticket, verbose_name=_("ticket"), on_delete=models.PROTECT, related_name="assignments"
+    )
+    kind = models.CharField(_("tipo"), max_length=10, choices=AssignmentKind.choices)
+    from_group = models.ForeignKey(
+        "staff.SupportGroup",
+        verbose_name=_("grupo anterior"),
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+    to_group = models.ForeignKey(
+        "staff.SupportGroup",
+        verbose_name=_("grupo nuevo"),
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+    from_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("agente anterior"),
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+    to_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("agente nuevo"),
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+    reason = models.TextField(_("motivo"), blank=True)
+    by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("realizado por"),
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+        help_text=_("Vacío cuando el cambio lo hace el sistema."),
+    )
+    at = models.DateTimeField(_("fecha"), default=timezone.now)
+
+    class Meta:
+        verbose_name = _("cambio de asignación")
+        verbose_name_plural = _("cambios de asignación")
+        ordering = ("at", "id")
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.CheckConstraint(
+                condition=Q(kind__in=AssignmentKind.values),
+                name="tickets_assignment_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=~Q(kind=AssignmentKind.ESCALATE) | ~Q(reason=""),
+                name="tickets_assignment_escalate_requires_reason",
+            ),
+            models.CheckConstraint(
+                condition=~Q(kind=AssignmentKind.TAKE) | Q(to_user__isnull=False),
+                name="tickets_assignment_take_requires_user",
+            ),
+            models.CheckConstraint(
+                condition=~Q(kind=AssignmentKind.RELEASE)
+                | (Q(from_user__isnull=False) & Q(to_user__isnull=True)),
+                name="tickets_assignment_release_clears_user",
+            ),
+        ]
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(fields=["ticket", "at"], name="tickets_assign_ticket_at_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_kind_display()} · {self.ticket_id}"
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        if not self._state.adding:
+            _append_only_assignment()
+        super().save(*args, **kwargs)
+
+    def delete(self, *args: Any, **kwargs: Any) -> NoReturn:
+        _append_only_assignment()
 
 
 class TicketSequence(models.Model):

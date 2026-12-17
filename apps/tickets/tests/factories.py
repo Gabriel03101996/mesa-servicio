@@ -17,8 +17,12 @@ from apps.catalog.tests.factories import CategoryFactory
 from apps.contracts.models import Entity
 from apps.contracts.tests.factories import EntityFactory
 from apps.core.permissions import Role
-from apps.staff.models import SupportGroup
-from apps.staff.tests.factories import StaffMemberFactory, SupportGroupFactory
+from apps.staff.models import SupportGroup, SupportLevel
+from apps.staff.tests.factories import (
+    CategoryRoutingFactory,
+    StaffMemberFactory,
+    SupportGroupFactory,
+)
 from apps.tickets.models import Channel, Ticket, TicketStatus
 from apps.tickets.services import create_ticket
 from apps.tickets.workflow import transition
@@ -112,6 +116,8 @@ class TicketWorld:
             }
         if target == S.CANCELLED:
             return {"closure_code": self.cancel_code}
+        if target == S.NEW:  # back to the group's queue (spec 2.5 rule 5)
+            return {"assignee": None}
         return {}
 
     def move(self, ticket: Ticket, target: str, **data: Any) -> Ticket:
@@ -123,6 +129,63 @@ class TicketWorld:
         ticket = self.new_ticket(**extra)
         for step in PATHS[status]:
             ticket = self.move(ticket, step)
+        return ticket
+
+
+@dataclass
+class Desk:
+    """Three support groups (N1, N2, N3) and their people, for TKT-03 and USR-03.
+
+    ``agent`` and ``peer`` belong to N1, ``expert`` to N2 and ``specialist`` to N3; a
+    category routed to N1 makes ``new_ticket`` land in the N1 queue.
+    """
+
+    world: TicketWorld
+    n1: SupportGroup
+    n2: SupportGroup
+    n3: SupportGroup
+    agent: User
+    peer: User
+    expert: User
+    specialist: User
+    outsider: User
+    coordinator: User
+    admin: User
+    routed: Category
+
+    @classmethod
+    def build(cls, world: TicketWorld) -> Desk:
+        n1 = SupportGroupFactory.create(name="Mesa N1", level=SupportLevel.N1)
+        n2 = SupportGroupFactory.create(name="Aplicaciones N2", level=SupportLevel.N2)
+        n3 = SupportGroupFactory.create(name="Infraestructura N3", level=SupportLevel.N3)
+        return cls(
+            world=world,
+            n1=n1,
+            n2=n2,
+            n3=n3,
+            agent=user_with_role(Role.AGENTE, groups=(n1,), full_name="Ana Agente"),
+            peer=user_with_role(Role.AGENTE, groups=(n1,), full_name="Pedro Par"),
+            expert=user_with_role(Role.AGENTE, groups=(n2,), full_name="Elena Experta"),
+            specialist=user_with_role(Role.AGENTE, groups=(n3,), full_name="Sara Especialista"),
+            outsider=user_with_role(Role.AGENTE, groups=(n2,), full_name="Óscar Externo"),
+            coordinator=user_with_role(Role.COORDINADOR),
+            admin=user_with_role(Role.ADMINISTRADOR),
+            routed=CategoryRoutingFactory.create(group=n1).category,
+        )
+
+    def new_ticket(self, **extra: Any) -> Ticket:
+        """A Nuevo ticket in the N1 queue, without agent."""
+        return self.world.new_ticket(category=self.routed, **extra)
+
+    def ticket_in(self, status: str, assignee: User | None = None) -> Ticket:
+        """A ticket of N1 brought to ``status``; ``assignee`` (default ``agent``) when the
+        state needs one."""
+        ticket = self.new_ticket()
+        for step in PATHS[status]:
+            data: dict[str, Any] = {}
+            if step == S.ASSIGNED:
+                data = {"group": self.n1, "assignee": assignee or self.agent}
+            ticket = self.world.move(ticket, step, **data)
         return ticket
 
 

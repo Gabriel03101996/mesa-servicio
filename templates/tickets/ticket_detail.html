@@ -2,7 +2,7 @@
 {% load i18n %}
 {% block title %}{{ ticket.number }} · {{ block.super }}{% endblock %}
 {% block content %}
-{# TKT-02, TKT-07: read-only record. The thread, the reply box and the actions arrive with TKT-04. #}
+{# TKT-02, TKT-07: record; TKT-03: assignment panel. The thread and the reply box arrive with TKT-04. #}
 <div class="mb-3">
   <p class="text-body-secondary mb-1">{{ ticket.number }} · {{ ticket.ticket_type.name }}</p>
   <h1 class="sd-page-title mb-0">{{ ticket.subject }}</h1>
@@ -40,9 +40,121 @@
         </table>
       </div>
     </section>
+
+    <section class="mb-4" aria-labelledby="historial-asignaciones">
+      <h2 id="historial-asignaciones" class="sd-block-title">{% trans "Historial de asignaciones" %}</h2>
+      {% if assignments %}
+      <div class="table-responsive">
+        <table class="table align-middle">
+          <thead>
+            <tr>
+              <th scope="col">{% trans "Fecha" %}</th>
+              <th scope="col">{% trans "Acción" %}</th>
+              <th scope="col">{% trans "Grupo" %}</th>
+              <th scope="col">{% trans "Agente" %}</th>
+              <th scope="col">{% trans "Por" %}</th>
+              <th scope="col">{% trans "Motivo" %}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in assignments %}
+            <tr data-assignment>
+              <td>{{ item.at|date:"d/m/Y H:i" }}</td>
+              <td>{{ item.get_kind_display }}</td>
+              <td>{{ item.from_group.name|default:"—" }} → {{ item.to_group.name|default:"—" }}</td>
+              <td>{{ item.from_user.full_name|default:"—" }} → {{ item.to_user.full_name|default:_("Sin agente") }}</td>
+              <td>{% if item.by %}{{ item.by.full_name|default:item.by.email }}{% else %}{% trans "Sistema" %}{% endif %}</td>
+              <td>{{ item.reason|default:"—" }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="text-body-secondary">{% trans "El ticket aún no ha cambiado de grupo ni de agente." %}</p>
+      {% endif %}
+    </section>
   </div>
 
   <div class="col-lg-4">
+    <section class="mb-4 card" aria-labelledby="panel-asignacion" data-panel="assignment">
+      <div class="card-body">
+        <h2 id="panel-asignacion" class="sd-block-title">{% trans "Asignación" %}</h2>
+        <dl class="row mb-3">
+          <dt class="col-5">{% trans "Grupo" %}</dt>
+          <dd class="col-7" data-field="group">{% if ticket.group %}{{ ticket.group.name }} <span class="badge text-bg-light">{{ ticket.group.level }}</span>{% else %}{% trans "Sin grupo" %}{% endif %}</dd>
+          <dt class="col-5">{% trans "Agente" %}</dt>
+          <dd class="col-7" data-field="assignee">{% if ticket.assignee %}{{ ticket.assignee.full_name|default:ticket.assignee.email }}{% else %}{% trans "Sin asignar" %}{% endif %}</dd>
+        </dl>
+        {% if can_take or can_assign or can_escalate %}
+        <div class="d-flex flex-wrap gap-2">
+          {% if can_take %}
+          <form method="post" action="{% url 'tickets:take' ticket.number %}">
+            {% csrf_token %}{{ take_form.version }}
+            <button type="submit" class="btn btn-primary" data-action="take">{% trans "Tomar" %}</button>
+          </form>
+          {% endif %}
+          {% if can_assign %}
+          <button type="button" class="btn btn-outline-primary" data-action="assign" data-bs-toggle="collapse" data-bs-target="#form-asignar" aria-expanded="false" aria-controls="form-asignar">{% trans "Asignar" %}</button>
+          {% endif %}
+          {% if can_escalate %}
+          <button type="button" class="btn btn-outline-primary" data-action="escalate" data-bs-toggle="collapse" data-bs-target="#form-escalar" aria-expanded="false" aria-controls="form-escalar">{% trans "Escalar" %}</button>
+          {% endif %}
+        </div>
+        {% endif %}
+
+        {% if assign_form %}
+        <form id="form-asignar" class="collapse mt-3" method="post" action="{% url 'tickets:assign' ticket.number %}" data-form="assign">
+          {% csrf_token %}{{ assign_form.version }}
+          <div class="mb-2">
+            <label class="form-label" for="{{ assign_form.group.id_for_label }}">{{ assign_form.group.label }}</label>
+            <select name="group" id="{{ assign_form.group.id_for_label }}" class="form-select" required
+                    hx-get="{% url 'tickets:agent_options' %}" hx-trigger="change" hx-target="#id_assign_user" hx-swap="innerHTML">
+              {% for value, label in assign_form.group.field.choices %}<option value="{{ value }}"{% if value|stringformat:"s" == assign_form.group.value|stringformat:"s" %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="mb-2">
+            <label class="form-label" for="id_assign_user">{{ assign_form.user.label }}</label>
+            <select name="user" id="id_assign_user" class="form-select" aria-describedby="ayuda-asignar">
+              {% for value, label in assign_form.user.field.choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+            <div id="ayuda-asignar" class="form-text">{{ assign_form.user.help_text }}</div>
+          </div>
+          <button type="submit" class="btn btn-primary">{% trans "Confirmar asignación" %}</button>
+        </form>
+        {% endif %}
+
+        {% if escalate_form %}
+        <form id="form-escalar" class="collapse mt-3" method="post" action="{% url 'tickets:escalate' ticket.number %}" data-form="escalate">
+          {% csrf_token %}{{ escalate_form.version }}
+          {% if escalate_form.to_group.field.queryset.exists %}
+          <div class="mb-2">
+            <label class="form-label" for="id_escalate_group">{{ escalate_form.to_group.label }}</label>
+            <select name="to_group" id="id_escalate_group" class="form-select" required
+                    hx-get="{% url 'tickets:agent_options' %}" hx-trigger="change" hx-target="#id_escalate_user" hx-swap="innerHTML">
+              {% for value, label in escalate_form.to_group.field.choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="mb-2">
+            <label class="form-label" for="id_escalate_user">{{ escalate_form.user.label }}</label>
+            <select name="user" id="id_escalate_user" class="form-select" aria-describedby="ayuda-escalar">
+              {% for value, label in escalate_form.user.field.choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+            <div id="ayuda-escalar" class="form-text">{{ escalate_form.user.help_text }}</div>
+          </div>
+          <div class="mb-2">
+            <label class="form-label" for="id_escalate_reason">{{ escalate_form.reason.label }}</label>
+            <textarea name="reason" id="id_escalate_reason" class="form-control" rows="3" required></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary">{% trans "Confirmar escalamiento" %}</button>
+          {% else %}
+          <p class="text-body-secondary mb-0">{% trans "No hay grupos a los que pueda escalar este ticket." %}</p>
+          {% endif %}
+        </form>
+        {% endif %}
+      </div>
+    </section>
+
     <section aria-labelledby="datos-ticket">
       <h2 id="datos-ticket" class="sd-block-title">{% trans "Datos" %}</h2>
       <dl class="row mb-0">

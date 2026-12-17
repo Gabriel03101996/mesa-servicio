@@ -1,5 +1,5 @@
-"""Ticket read queries: visibility, priority preview, SLA indicators and the work lists
-(TKT-01, TKT-02, TKT-07, TKT-08).
+"""Ticket read queries: visibility, priority preview, SLA indicators, the work lists and
+assignment (TKT-01, TKT-02, TKT-03, TKT-07, TKT-08).
 
 ``ticket_visibility_q`` is the single statement of who sees which ticket (spec 3); the
 ``tickets.view_ticket`` rule evaluates it through ``visible_tickets``, so the rule and the
@@ -33,12 +33,14 @@ from apps.catalog.selectors import (
 )
 from apps.core.business_time import WorkSchedule, business_minutes_between
 from apps.core.permissions import Role, UserLike, has_role, is_active_superuser, is_active_user
-from apps.staff.models import SupportGroup
+from apps.staff.models import SupportGroup, SupportLevel
+from apps.staff.selectors import available_members
 from apps.tickets.models import (
     FINAL_STATUSES,
     OPEN_STATUSES,
     SavedFilter,
     Ticket,
+    TicketAssignment,
     TicketStatus,
     TicketStatusChange,
 )
@@ -96,6 +98,63 @@ def get_visible_ticket(user: UserLike, number: str) -> Ticket:
 def ticket_status_history(ticket: Ticket) -> QuerySet[TicketStatusChange]:
     """State changes of ``ticket`` in chronological order (spec 8.2)."""
     return ticket.status_changes.select_related("changed_by").order_by("changed_at", "id")
+
+
+# --- Assignment (TKT-03, PER-02) ------------------------------------------------------------
+# Functional levels in escalation order (spec 2.5 rule 5): N1 < N2 < N3.
+LEVEL_ORDER: dict[str, int] = {level: rank for rank, level in enumerate(SupportLevel.values)}
+
+
+def assignable_agents(
+    group: SupportGroup, on_date: dt.date | dt.datetime | None = None
+) -> QuerySet[User]:
+    """TKT-03: active users of the active members of ``group`` not absent on ``on_date``
+    (Bogotá day, today by default; ``available_members`` of PER-02). Ordered by name."""
+    members = available_members(group, on_date).filter(user__isnull=False)
+    return User.objects.filter(is_active=True, staff_member__in=members.values("pk")).order_by(
+        "full_name", "pk"
+    )
+
+
+def is_assignable(
+    user: User, group: SupportGroup, on_date: dt.date | dt.datetime | None = None
+) -> bool:
+    """TKT-03: ``user`` is active, a member of ``group`` and not absent on ``on_date``."""
+    return assignable_agents(group, on_date).filter(pk=user.pk).exists()
+
+
+def is_group_member(user: UserLike, group_id: int | None) -> bool:
+    """``user`` has a staff record in the group ``group_id`` (``StaffMember.groups``)."""
+    if group_id is None or not is_active_user(user):
+        return False
+    return SupportGroup.objects.filter(pk=group_id, members__user_id=user.pk).exists()
+
+
+def is_higher_level(target: SupportGroup, current: SupportGroup | None) -> bool:
+    """``target`` is of a higher functional level than ``current`` (none counts as below N1)."""
+    current_rank = LEVEL_ORDER[current.level] if current is not None else -1
+    return LEVEL_ORDER[target.level] > current_rank
+
+
+def assignment_groups() -> QuerySet[SupportGroup]:
+    """Active groups a ticket may be assigned to, by name."""
+    return SupportGroup.objects.filter(is_active=True).order_by("name")
+
+
+def escalation_groups(user: UserLike, ticket: Ticket) -> list[SupportGroup]:
+    """Groups ``user`` may escalate ``ticket`` to: active and other than the current one; an
+    Agente only those of a higher level than the current group (spec 3, 2.5 rule 5)."""
+    groups = [g for g in assignment_groups() if g.pk != ticket.group_id]
+    if has_role(user, Role.AGENTE) and not is_active_superuser(user):
+        groups = [g for g in groups if is_higher_level(g, ticket.group)]
+    return groups
+
+
+def ticket_assignment_history(ticket: Ticket) -> QuerySet[TicketAssignment]:
+    """Assignment changes of ``ticket`` in chronological order (TKT-03)."""
+    return ticket.assignments.select_related(
+        "from_group", "to_group", "from_user", "to_user", "by"
+    ).order_by("at", "id")
 
 
 # --- Priority (spec 2.1, 2.3; TKT-02) --------------------------------------------------------

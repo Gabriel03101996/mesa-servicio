@@ -13,21 +13,14 @@
           <th scope="col">{% trans "Prioridad" %}</th>
           <th scope="col">{% trans "Estado" %}</th>
           <th scope="col">{% trans "SLA restante" %}</th>
+          {% if show_group %}<th scope="col">{% trans "Grupo" %}</th>{% endif %}
           <th scope="col">{% trans "Asignado" %}</th>
         </tr>
       </thead>
       <tbody>
-      {% for row in rows %}{% with ticket=row.ticket %}
-        <tr data-ticket-row>
-          <td class="text-nowrap"><a href="{% url 'tickets:detail' ticket.number %}">{{ ticket.number }}</a></td>
-          <td>{{ ticket.subject }}</td>
-          <td>{{ ticket.requester.name }}</td>
-          <td>{% include "components/priority_badge.html" with level=ticket.priority|slice:"1:" only %}</td>
-          <td>{{ ticket.get_status_display }}</td>
-          <td>{% if row.sla %}{% include "components/sla_badge.html" with state=row.sla.state remaining=row.sla.remaining only %}{% else %}—{% endif %}</td>
-          <td>{% if ticket.assignee %}{{ ticket.assignee.full_name|default:ticket.assignee.email }}{% else %}<span class="text-body-secondary">{% trans "Sin asignar" %}</span>{% endif %}</td>
-        </tr>
-      {% endwith %}{% endfor %}
+      {% for row in rows %}
+        {% if row.ticket.pk in takeable %}{% include "tickets/_ticket_row.html" with can_take=True %}{% else %}{% include "tickets/_ticket_row.html" with can_take=False %}{% endif %}
+      {% endfor %}
       </tbody>
     </table>
   </div>

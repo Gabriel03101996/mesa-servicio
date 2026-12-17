@@ -1,9 +1,10 @@
 """Ticket state machine: the only place where a ticket changes state (spec 2.5, 7.3 rule 3).
 
 ``TRANSITIONS`` is the single table of allowed moves with their requirements; views,
-mail intake and tasks call ``transition()``. Its effects on the SLA clock follow spec 10.3
-rules 3 and 5: the resolution clock stops in En espera and in Resuelto, and on leaving
-those states the paused business time is added to ``paused_seconds``.
+mail intake and tasks call ``transition()``. ``change_assignment()`` decides the state that
+a change of group or agent implies (TKT-03, spec 2.5 rule 5). The effects on the SLA clock
+follow spec 10.3 rules 3 and 5: the resolution clock stops in En espera and in Resuelto,
+and on leaving those states the paused business time is added to ``paused_seconds``.
 """
 
 from __future__ import annotations
@@ -22,8 +23,10 @@ from apps.catalog.models import ClosureCode, ClosureScope, ClosureUsage
 from apps.catalog.selectors import get_schedule, get_sla_target, warn_minutes
 from apps.core.business_time import add_business_minutes, business_seconds_between
 from apps.core.exceptions import BusinessRuleViolation, ConcurrencyConflict, InvalidTransition
+from apps.staff.models import SupportGroup
 from apps.tickets.models import (
     FINAL_STATUSES,
+    OPEN_STATUSES,
     PAUSED_STATUSES,
     Ticket,
     TicketStatus,
@@ -40,6 +43,14 @@ def require_group_and_assignee(ticket: Ticket, reason: str) -> None:
         raise BusinessRuleViolation(
             _("Para asignar el ticket indique el grupo y el agente."),
             code="assignment_incomplete",
+        )
+
+
+def require_no_assignee(ticket: Ticket, reason: str) -> None:
+    """Back to the queue (spec 2.5 rule 5): a Nuevo ticket waits without an agent."""
+    if ticket.assignee_id is not None:
+        raise BusinessRuleViolation(
+            _("Para devolver el ticket a la cola quite el agente."), code="queue_has_assignee"
         )
 
 
@@ -113,6 +124,8 @@ class Transition:
 
 
 _CANCEL = Transition(requirements=(require_cancel_code,), fields=("closure_code",))
+# Back to the group's queue (spec 2.5 rule 5): used only by change_assignment().
+_TO_QUEUE = Transition(requirements=(require_no_assignee,), fields=("group", "assignee"))
 
 TRANSITIONS: dict[tuple[TicketStatus, TicketStatus], Transition] = {
     (S.NEW, S.ASSIGNED): Transition(
@@ -131,7 +144,12 @@ TRANSITIONS: dict[tuple[TicketStatus, TicketStatus], Transition] = {
     (S.ASSIGNED, S.CANCELLED): _CANCEL,
     (S.IN_PROGRESS, S.CANCELLED): _CANCEL,
     (S.ON_HOLD, S.CANCELLED): _CANCEL,
+    (S.ASSIGNED, S.NEW): _TO_QUEUE,
+    (S.IN_PROGRESS, S.NEW): _TO_QUEUE,
+    (S.ON_HOLD, S.NEW): _TO_QUEUE,
 }
+# States where the resolution clock runs; leaving a pause towards them resumes it.
+_RUNNING_STATUSES: tuple[TicketStatus, ...] = (S.NEW, S.ASSIGNED, S.IN_PROGRESS)
 
 
 def allowed_targets(status: str) -> list[TicketStatus]:
@@ -179,7 +197,7 @@ def _end_pause(ticket: Ticket, now: dt.datetime, *, resume: bool) -> None:
 def _apply_clock(ticket: Ticket, source: TicketStatus, target: TicketStatus) -> dt.datetime:
     now = timezone.now()
     if source in PAUSED_STATUSES:
-        _end_pause(ticket, now, resume=target == S.IN_PROGRESS)
+        _end_pause(ticket, now, resume=target in _RUNNING_STATUSES)
     if target in PAUSED_STATUSES:
         ticket.sla_paused_at = now
     if target == S.RESOLVED:
@@ -191,7 +209,19 @@ def _apply_clock(ticket: Ticket, source: TicketStatus, target: TicketStatus) -> 
     return now
 
 
-# --- Entry point ----------------------------------------------------------------------------
+# --- Entry points ---------------------------------------------------------------------------
+def lock_ticket(ticket: Ticket, expected_version: int) -> Ticket:
+    """The ticket's row locked until the end of the transaction (TKT-11).
+
+    Raises ``ConcurrencyConflict`` when someone saved it after the user loaded it. Call it
+    inside ``transaction.atomic``.
+    """
+    locked = Ticket.objects.select_for_update().select_related("ticket_type").get(pk=ticket.pk)
+    if locked.version != expected_version:
+        raise ConcurrencyConflict()
+    return locked
+
+
 @transaction.atomic
 def transition(
     ticket: Ticket, to_status: str, by: User | None, expected_version: int, **data: Any
@@ -205,9 +235,7 @@ def transition(
 
     Raises ``ConcurrencyConflict``, ``InvalidTransition`` or ``BusinessRuleViolation``.
     """
-    locked = Ticket.objects.select_for_update().select_related("ticket_type").get(pk=ticket.pk)
-    if locked.version != expected_version:
-        raise ConcurrencyConflict()
+    locked = lock_ticket(ticket, expected_version)
 
     source = TicketStatus(locked.status)
     if to_status not in TicketStatus.values:
@@ -240,3 +268,54 @@ def transition(
         reason=reason,
     )
     return locked
+
+
+@dataclass(frozen=True)
+class AssignmentChange:
+    """Result of ``change_assignment``: the saved ticket and what it had before."""
+
+    ticket: Ticket
+    from_group_id: int | None
+    from_user_id: int | None
+    from_status: TicketStatus
+
+
+@transaction.atomic
+def change_assignment(
+    ticket: Ticket,
+    by: User | None,
+    expected_version: int,
+    *,
+    group: SupportGroup | None,
+    assignee: User | None,
+    reason: str = "",
+) -> AssignmentChange:
+    """Give ``ticket`` to ``group`` and ``assignee`` and apply the state of spec 2.5 rule 5.
+
+    - Without agent: an open ticket that is not Nuevo goes back to Nuevo, the group's queue
+      (from En espera the SLA pause is closed first, spec 10.3 rule 3).
+    - With agent: a Nuevo ticket becomes Asignado; any other open state is kept.
+
+    The SLA deadlines and their 75 % warnings are never recalculated here: escalating does
+    not restart the clock. Raises ``ConcurrencyConflict``, ``InvalidTransition`` (final or
+    Resuelto ticket) or ``BusinessRuleViolation``.
+    """
+    locked = lock_ticket(ticket, expected_version)
+    source = TicketStatus(locked.status)
+    if source not in OPEN_STATUSES:
+        raise InvalidTransition(
+            _("Un ticket en estado %(status)s no se puede reasignar.") % {"status": source.label}
+        )
+    before = (locked.group_id, locked.assignee_id)
+    data = {"group": group, "assignee": assignee, "reason": reason}
+    if assignee is None and source != S.NEW:
+        locked = transition(locked, S.NEW, by, locked.version, **data)
+    elif assignee is not None and source == S.NEW:
+        locked = transition(locked, S.ASSIGNED, by, locked.version, **data)
+    else:
+        locked.group = group
+        locked.assignee = assignee
+        locked.version += 1
+        locked.updated_by = by
+        locked.save()
+    return AssignmentChange(locked, before[0], before[1], source)

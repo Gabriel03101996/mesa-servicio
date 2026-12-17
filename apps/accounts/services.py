@@ -34,6 +34,7 @@ from apps.accounts.tasks import send_activation_email, send_password_reset_email
 from apps.accounts.tokens import password_reset_token_generator
 from apps.contracts.models import Entity
 from apps.core.audit import record_event
+from apps.core.events import USER_DEACTIVATED, publish
 from apps.core.exceptions import BusinessRuleViolation
 from apps.core.models import AuditAction
 from apps.core.permissions import Role, ensure_can
@@ -380,7 +381,10 @@ def deactivate_user(user: User, by: User, reason: str = "") -> User:
     locked.is_active = False
     locked.save(update_fields=update_fields)
     record_event(AuditAction.USER_DEACTIVATED, actor=by, obj=locked, detail={"reason": reason})
-    # TKT-03: return the user's open tickets to their group queue and notify the Coordinador.
+    # USR-03: the tickets app returns the user's open tickets to their group queue (it
+    # subscribes to this event; accounts never imports tickets, spec 7.3 rule 4).
+    # TODO(10.4): notify the Coordinador when core.Notification exists.
+    publish(USER_DEACTIVATED, user_id=locked.pk, by_id=by.pk)
     return locked
 
 

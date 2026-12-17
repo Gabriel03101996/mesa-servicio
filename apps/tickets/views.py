@@ -25,33 +25,52 @@ from apps.catalog.models import Category, TicketType
 from apps.core.exceptions import BusinessRuleViolation
 from apps.core.mixins import DomainErrorFormMixin
 from apps.core.permissions import PermissionRequiredMixin, can, permission_required
+from apps.staff.models import SupportGroup
 
 from .forms import (
+    AssignForm,
+    EscalateForm,
     RequesterTicketForm,
     SavedFilterForm,
+    TakeForm,
     TicketCreateForm,
     TicketFilterForm,
     active_categories,
     active_subcategories,
 )
-from .rules import CREATE_FOR_OTHERS, CREATE_TICKET, SAVE_FILTERS, VIEW_TICKET
+from .rules import (
+    ASSIGN_TICKET,
+    CREATE_FOR_OTHERS,
+    CREATE_TICKET,
+    ESCALATE_TICKET,
+    SAVE_FILTERS,
+    TAKE_TICKET,
+    VIEW_TICKET,
+)
 from .selectors import (
+    TicketRow,
     TicketView,
+    assignable_agents,
+    assignment_groups,
     available_views,
     get_visible_ticket,
     list_tickets,
     resolve_priority,
     saved_filters_for,
     sla_indicator,
+    ticket_assignment_history,
     ticket_rows,
     ticket_status_history,
 )
 from .services import (
     FILTER_PARAMS,
+    assign_ticket,
     create_requester_ticket,
     create_ticket,
     delete_filter,
+    escalate_ticket,
     save_filter,
+    take_ticket,
 )
 
 TICKETS_PER_PAGE = 25  # TKT-08
@@ -164,18 +183,127 @@ def priority_preview(request: HttpRequest) -> HttpResponse:
 @login_required
 @require_GET
 def ticket_detail(request: HttpRequest, number: str) -> HttpResponse:
-    """TKT-02, TKT-07: read-only record of a ticket; 404 when the user may not see it.
-
-    The thread and the actions arrive with TKT-04.
+    """TKT-02, TKT-07, TKT-03: record of a ticket with its assignment panel; 404 when the
+    user may not see it. The thread and the other actions arrive with TKT-04.
     """
     ticket = get_visible_ticket(request.user, number)
+    user = request.user
+    can_assign = can(user, ASSIGN_TICKET, ticket)
+    can_escalate = can(user, ESCALATE_TICKET, ticket)
     context = {
         "ticket": ticket,
         "response_sla": sla_indicator(ticket, "response"),
         "resolution_sla": sla_indicator(ticket, "resolution"),
         "history": ticket_status_history(ticket),
+        "assignments": ticket_assignment_history(ticket),
+        "can_take": can(user, TAKE_TICKET, ticket),
+        "can_assign": can_assign,
+        "can_escalate": can_escalate,
+        "take_form": TakeForm(initial={"version": ticket.version}),
+        "assign_form": AssignForm(ticket=ticket, by=user) if can_assign else None,  # type: ignore[arg-type]
+        "escalate_form": (
+            EscalateForm(ticket=ticket, by=user) if can_escalate else None  # type: ignore[arg-type]
+        ),
     }
     return render(request, "tickets/ticket_detail.html", context)
+
+
+# --- Take, assign and escalate (TKT-03) -----------------------------------------------------
+
+
+def _invalid_form(request: HttpRequest, form: Form, ticket_number: str) -> HttpResponse:
+    """Back to the record with the form's first error (the panel is on the same page)."""
+    for name, field_errors in form.errors.items():
+        field = form.fields.get(name)
+        label = f"{field.label}: " if field is not None and field.label else ""
+        messages.error(request, f"{label}{field_errors[0]}")
+        break
+    else:
+        messages.error(request, _("Revise los datos del formulario."))
+    return redirect("tickets:detail", number=ticket_number)
+
+
+@login_required
+@require_POST
+@permission_required(TAKE_TICKET)
+def ticket_take(request: HttpRequest, number: str) -> HttpResponse:
+    """TKT-03 "Tomar". From a row of the list (htmx) it answers with the updated row;
+    otherwise it goes back to the record. Business errors: DomainErrorMiddleware."""
+    ticket = get_visible_ticket(request.user, number)
+    form = TakeForm(request.POST)
+    version = form.cleaned_data["version"] if form.is_valid() else None
+    take_ticket(ticket, request.user, expected_version=version, request=request)  # type: ignore[arg-type]
+    taken = get_visible_ticket(request.user, number)
+    if request.headers.get("HX-Request") == "true":
+        row = TicketRow(taken, sla_indicator(taken, "resolution"))
+        response = render(
+            request, "tickets/_ticket_row.html", {"row": row, "can_take": False, "show_group": True}
+        )
+        # The form targets the agent cell (where errors go); a success replaces the row.
+        response["HX-Retarget"] = f"#fila-{taken.pk}"
+        response["HX-Reswap"] = "outerHTML"
+        return response
+    messages.success(request, _("Tomó el ticket %(number)s") % {"number": taken.number})
+    return redirect("tickets:detail", number=taken.number)
+
+
+@login_required
+@require_POST
+@permission_required(ASSIGN_TICKET)
+def ticket_assign(request: HttpRequest, number: str) -> HttpResponse:
+    """TKT-03: assign to a group and, optionally, to an agent available today."""
+    ticket = get_visible_ticket(request.user, number)
+    form = AssignForm(request.POST, ticket=ticket, by=request.user)  # type: ignore[arg-type]
+    if not form.is_valid():
+        return _invalid_form(request, form, ticket.number)
+    data = form.cleaned_data
+    assign_ticket(
+        ticket,
+        data["group"],
+        data["user"],
+        by=request.user,  # type: ignore[arg-type]
+        expected_version=data["version"],
+        request=request,
+    )
+    messages.success(request, _("Ticket %(number)s asignado") % {"number": ticket.number})
+    return redirect("tickets:detail", number=ticket.number)
+
+
+@login_required
+@require_POST
+@permission_required(ESCALATE_TICKET)
+def ticket_escalate(request: HttpRequest, number: str) -> HttpResponse:
+    """TKT-03, spec 6.4: escalate to another group with a reason."""
+    ticket = get_visible_ticket(request.user, number)
+    form = EscalateForm(request.POST, ticket=ticket, by=request.user)  # type: ignore[arg-type]
+    if not form.is_valid():
+        return _invalid_form(request, form, ticket.number)
+    data = form.cleaned_data
+    escalate_ticket(
+        ticket,
+        data["to_group"],
+        data["reason"],
+        data["user"],
+        by=request.user,  # type: ignore[arg-type]
+        expected_version=data["version"],
+        request=request,
+    )
+    messages.success(request, _("Ticket %(number)s escalado") % {"number": ticket.number})
+    return redirect("tickets:detail", number=ticket.number)
+
+
+@login_required
+@require_GET
+def agent_options(request: HttpRequest) -> HttpResponse:
+    """TKT-03: htmx options of the agent select: people of the chosen group available today."""
+    if not (can(request.user, ASSIGN_TICKET) or can(request.user, ESCALATE_TICKET)):
+        raise PermissionDenied
+    value = request.GET.get("group") or request.GET.get("to_group") or ""
+    group: SupportGroup | None = (
+        assignment_groups().filter(pk=value).first() if value.isdigit() else None
+    )
+    agents = assignable_agents(group) if group is not None else []
+    return render(request, "tickets/_agent_options.html", {"agents": agents})
 
 
 # --- Ticket list (TKT-08, TKT-07; spec 6.3) -------------------------------------------------
@@ -224,6 +352,12 @@ def ticket_list(request: HttpRequest) -> HttpResponse:
         ],
         "page_obj": page_obj,
         "rows": ticket_rows(page_obj.object_list, now),
+        # TKT-03: "Tomar" in each row of the Sin asignar tab the user may take.
+        "takeable": (
+            {t.pk for t in page_obj.object_list if can(request.user, TAKE_TICKET, t)}
+            if current == TicketView.UNASSIGNED and can(request.user, TAKE_TICKET)
+            else set()
+        ),
         "filter_query": urlencode({"view": current, **params}),
         "has_filters": bool(params),
         "clear_url": _list_url({"view": current}),
@@ -236,6 +370,8 @@ def ticket_list(request: HttpRequest) -> HttpResponse:
         ),
         "save_form": SavedFilterForm(),
         "can_create": can(request.user, CREATE_TICKET),
+        # The "Grupo" column is for internal staff, not for "Mis solicitudes".
+        "show_group": TicketView.REQUESTS not in views,
     }
     partial = _is_partial_htmx(request)
     context["partial"] = partial

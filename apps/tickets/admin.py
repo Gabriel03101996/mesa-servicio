@@ -1,4 +1,4 @@
-"""Read-only admin for tickets and their status history (TKT-06).
+"""Read-only admin for tickets, their status history and assignments (TKT-06, TKT-03).
 
 Tickets change only through ``apps.tickets.workflow`` and the services (spec 7.3 rule 3),
 so the admin can neither add, edit nor delete them.
@@ -11,7 +11,7 @@ from typing import Any
 from django.contrib import admin
 from django.http import HttpRequest
 
-from apps.tickets.models import Ticket, TicketStatusChange
+from apps.tickets.models import Ticket, TicketAssignment, TicketStatusChange
 
 
 class ReadOnlyMixin:
@@ -33,6 +33,14 @@ class TicketStatusChangeInline(ReadOnlyMixin, admin.TabularInline):
     extra = 0
 
 
+class TicketAssignmentInline(ReadOnlyMixin, admin.TabularInline):
+    model = TicketAssignment
+    fields = ("at", "kind", "from_group", "to_group", "from_user", "to_user", "by", "reason")
+    readonly_fields = fields
+    ordering = ("at", "id")
+    extra = 0
+
+
 @admin.register(Ticket)
 class TicketAdmin(ReadOnlyMixin, admin.ModelAdmin):
     list_display = (
@@ -50,7 +58,7 @@ class TicketAdmin(ReadOnlyMixin, admin.ModelAdmin):
     search_fields = ("number", "subject", "requester__email")
     list_select_related = ("entity", "group", "assignee")
     date_hierarchy = "created_at"
-    inlines = (TicketStatusChangeInline,)
+    inlines = (TicketStatusChangeInline, TicketAssignmentInline)
 
 
 @admin.register(TicketStatusChange)
@@ -60,3 +68,12 @@ class TicketStatusChangeAdmin(ReadOnlyMixin, admin.ModelAdmin):
     search_fields = ("ticket__number",)
     list_select_related = ("ticket", "changed_by")
     date_hierarchy = "changed_at"
+
+
+@admin.register(TicketAssignment)
+class TicketAssignmentAdmin(ReadOnlyMixin, admin.ModelAdmin):
+    list_display = ("ticket", "kind", "from_group", "to_group", "from_user", "to_user", "by", "at")
+    list_filter = ("kind",)
+    search_fields = ("ticket__number",)
+    list_select_related = ("ticket", "from_group", "to_group", "from_user", "to_user", "by")
+    date_hierarchy = "at"

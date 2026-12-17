@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from html.parser import HTMLParser
+from typing import Any
 
 import pytest
 from django.db import connection
@@ -12,11 +13,13 @@ from django.test.utils import CaptureQueriesContext
 from apps.accounts.models import User
 from apps.accounts.tests.factories import ContactFactory, UserFactory
 from apps.accounts.tests.mfa import login_verified
+from apps.catalog.models import Impact, TicketType, Urgency
 from apps.core.permissions import Role
 from apps.core.tests.helpers import clear_filters
 from apps.staff.tests.factories import SupportGroupFactory
-from apps.tickets.models import TicketStatus
-from apps.tickets.tests.factories import TicketWorld, user_with_role
+from apps.tickets.models import Channel, Ticket, TicketStatus
+from apps.tickets.services import create_ticket
+from apps.tickets.tests.factories import Desk, TicketWorld, user_with_role
 
 S = TicketStatus
 URL = "/tickets/"
@@ -140,8 +143,87 @@ def test_tkt07_row_shows_columns_priority_and_sla_in_words(
     assert row[3] == "P4 Baja"
     assert row[4] == "Asignado"
     assert row[5].startswith("A tiempo · Vence en")
-    assert row[6] == "Laura Gómez"
+    assert row[6] == "Mesa N1"
+    assert row[7] == "Laura Gómez"
     assert f'href="/tickets/{ticket.number}/"' in response.content.decode()
+
+
+GROUP_HEADER = '<th scope="col">Grupo</th>'
+
+
+def _ticket_without_group(world: TicketWorld, by: User, subject: str) -> Ticket:
+    """A Nuevo ticket created by ``by`` without category, so without group."""
+    return create_ticket(
+        ticket_type=TicketType.objects.get(prefix="INC"),
+        subject=subject,
+        description="Sin categoría ni grupo.",
+        requester=world.requester,
+        impact=Impact.LOW,
+        urgency=Urgency.MEDIUM,
+        channel=Channel.WEB,
+        by=by,
+    )
+
+
+@pytest.mark.parametrize("role", [Role.AGENTE, Role.COORDINADOR])
+def test_tkt08_group_column_for_agent_and_coordinator(
+    desk: Desk, client: Client, role: str
+) -> None:
+    """Internal staff see "Grupo" before "Asignado" in every tab; no group: "Sin grupo"."""
+    user = logged(client, user_with_role(role, groups=(desk.n1,)))
+    desk.new_ticket(subject="Con grupo")
+    _ticket_without_group(desk.world, user, "Sin grupo asignado")
+    for view in ("mine", "unassigned", "due", "breached", "all"):
+        assert client.get(f"{URL}?view={view}").context["show_group"] is True
+    for query in ("?view=all", "?view=unassigned"):
+        html = client.get(URL + query).content.decode()
+        assert GROUP_HEADER in html
+        assert html.index(GROUP_HEADER) < html.index('<th scope="col">Asignado</th>')
+    response = client.get(URL + "?view=all")
+    rows = {row[1]: row for row in parse(response.content).rows}
+    assert rows["Con grupo"][6] == "Mesa N1"
+    assert rows["Sin grupo asignado"][6] == "Sin grupo"
+    assert rows["Sin grupo asignado"][7] == "Sin asignar"
+    html = response.content.decode()
+    assert '<span class="text-body-secondary">Sin grupo</span>' in html
+    # htmx (filters, pages) returns the table with the same column.
+    assert GROUP_HEADER in client.get(URL + "?view=all", headers=HTMX).content.decode()
+
+
+def test_tkt08_requester_does_not_see_group_column(world: TicketWorld, client: Client) -> None:
+    user = UserFactory.create(role=Role.SOLICITANTE)
+    contact = ContactFactory.create(user=user, entity=user.entity, email=user.email)
+    group = SupportGroupFactory.create(name="Mesa N1")
+    ticket = world.new_ticket(requester=contact, subject="Mi solicitud")
+    world.move(ticket, S.ASSIGNED, group=group)
+    world.new_ticket(requester=contact, subject="Sin grupo todavía")
+    logged(client, user)
+    for headers in ({}, HTMX):
+        response = client.get(URL + "?view=requests", headers=headers)
+        html = response.content.decode()
+        assert response.context["show_group"] is False
+        assert GROUP_HEADER not in html
+        assert "Mesa N1" not in html and "Sin grupo<" not in html
+        assert all(len(row) == 7 for row in parse(response.content).rows)
+        assert len(parse(response.content).rows) == 2
+
+
+def test_tkt08_group_column_adds_no_queries_per_row(
+    world: TicketWorld, client: Client, django_assert_max_num_queries: Any
+) -> None:
+    """RNF-02: the group comes with the tickets (select_related), not one query per row."""
+    logged(client, user_with_role(Role.COORDINADOR))
+    world.move(world.new_ticket(), S.ASSIGNED, group=SupportGroupFactory.create())
+    baseline = _query_count(client)
+    for _ in range(10):
+        group = SupportGroupFactory.create()
+        agent = user_with_role(Role.AGENTE, groups=(group,))
+        world.move(world.new_ticket(), S.ASSIGNED, group=group, assignee=agent)
+    with django_assert_max_num_queries(baseline):
+        response = client.get(URL + "?view=all")
+    rows = parse(response.content).rows
+    assert len(rows) == 11
+    assert len({row[6] for row in rows}) == 11  # every row shows its own group
 
 
 def _query_count(client: Client) -> int:

@@ -1,4 +1,4 @@
-"""Ticket write services (TKT-01, TKT-02, TKT-08; spec 7.3 rule 2).
+"""Ticket write services (TKT-01, TKT-02, TKT-03, TKT-08, USR-03; spec 7.3 rule 2).
 
 ``create_ticket`` is the only way a ticket is born: web form, phone and, later, mail intake.
 Priority override (TKT-04) and attachments (TKT-05) arrive in later tasks.
@@ -22,12 +22,29 @@ from apps.contracts.models import Entity
 from apps.core.audit import record_event
 from apps.core.exceptions import BusinessRuleViolation
 from apps.core.models import AuditAction
-from apps.core.permissions import ensure_can
+from apps.core.permissions import Role, ensure_can, has_role, is_active_superuser
+from apps.staff.models import SupportGroup
 from apps.staff.selectors import get_default_group
-from apps.tickets.models import Channel, SavedFilter, Ticket, TicketStatus, TicketStatusChange
+from apps.tickets.models import (
+    OPEN_STATUSES,
+    AssignmentKind,
+    Channel,
+    SavedFilter,
+    Ticket,
+    TicketAssignment,
+    TicketStatus,
+    TicketStatusChange,
+)
 from apps.tickets.numbering import next_ticket_number
-from apps.tickets.rules import CREATE_TICKET, SAVE_FILTERS
-from apps.tickets.selectors import resolve_priority
+from apps.tickets.rules import (
+    ASSIGN_TICKET,
+    CREATE_TICKET,
+    ESCALATE_TICKET,
+    SAVE_FILTERS,
+    TAKE_TICKET,
+)
+from apps.tickets.selectors import is_assignable, is_higher_level, resolve_priority
+from apps.tickets.workflow import AssignmentChange, change_assignment, lock_ticket
 
 # Channels of a ticket typed in by a person; Correo is set only by mail intake (MAIL).
 MANUAL_CHANNELS: tuple[str, ...] = (Channel.WEB, Channel.PHONE)
@@ -215,3 +232,215 @@ def delete_filter(*, user: User, pk: int) -> None:
     deleted, _rows = SavedFilter.objects.filter(user=user, pk=pk).delete()
     if not deleted:
         raise Http404
+
+
+# --- Take, assign, escalate and release (TKT-03, USR-03) -------------------------------------
+
+_AUDIT_ACTIONS: dict[str, str] = {
+    AssignmentKind.TAKE: AuditAction.TICKET_TAKEN,
+    AssignmentKind.ASSIGN: AuditAction.TICKET_ASSIGNED,
+    AssignmentKind.ESCALATE: AuditAction.TICKET_ESCALATED,
+    AssignmentKind.RELEASE: AuditAction.TICKET_RELEASED,
+}
+
+
+def _record_assignment(
+    change: AssignmentChange,
+    kind: AssignmentKind,
+    by: User | None,
+    *,
+    reason: str = "",
+    request: HttpRequest | None = None,
+) -> None:
+    """The ``TicketAssignment`` row and the audit event of one change."""
+    ticket = change.ticket
+    TicketAssignment.objects.create(
+        ticket=ticket,
+        kind=kind,
+        from_group_id=change.from_group_id,
+        to_group_id=ticket.group_id,
+        from_user_id=change.from_user_id,
+        to_user_id=ticket.assignee_id,
+        reason=reason,
+        by=by,
+        at=timezone.now(),
+    )
+    record_event(
+        _AUDIT_ACTIONS[kind],
+        actor=by,
+        obj=ticket,
+        request=request,
+        detail={
+            "number": ticket.number,
+            "from_group": change.from_group_id,
+            "to_group": ticket.group_id,
+            "from_user": change.from_user_id,
+            "to_user": ticket.assignee_id,
+            "from_status": str(change.from_status),
+            "to_status": ticket.status,
+            "reason": reason,
+        },
+    )
+
+
+def _check_group(group: SupportGroup) -> None:
+    if not group.is_active:
+        raise BusinessRuleViolation(
+            _("El grupo «%(group)s» está inactivo.") % {"group": group.name},
+            code="group_inactive",
+        )
+
+
+def _check_assignable(user: User, group: SupportGroup) -> None:
+    """TKT-03: only active members of the group without a current absence (PER-02)."""
+    if not is_assignable(user, group):
+        raise BusinessRuleViolation(
+            _(
+                "%(user)s no se puede asignar: debe ser un usuario activo del grupo "
+                "«%(group)s» y no tener una ausencia vigente hoy."
+            )
+            % {"user": user.full_name or user.email, "group": group.name},
+            code="user_not_assignable",
+        )
+
+
+def _version(ticket: Ticket, expected_version: int | None) -> int:
+    return ticket.version if expected_version is None else expected_version
+
+
+@transaction.atomic
+def take_ticket(
+    ticket: Ticket,
+    by: User,
+    *,
+    expected_version: int | None = None,
+    request: HttpRequest | None = None,
+) -> Ticket:
+    """TKT-03 "Tomar": the user becomes the agent of an unassigned ticket of their group.
+
+    ``expected_version`` is the version the user saw (TKT-11; the ticket's by default): of
+    two simultaneous takes, the second gets ``ConcurrencyConflict``. The user must be
+    available today (PER-02). Nuevo becomes Asignado through the workflow.
+    """
+    # Version first: of two simultaneous takes the second gets ConcurrencyConflict, not a
+    # permission error; the permission is then checked against the current row.
+    locked = lock_ticket(ticket, _version(ticket, expected_version))
+    ensure_can(by, TAKE_TICKET, locked)
+    if locked.group is None or not is_assignable(by, locked.group):
+        raise BusinessRuleViolation(
+            _(
+                "No puede tomar este ticket: debe pertenecer a su grupo y estar disponible "
+                "hoy (sin ausencia vigente)."
+            ),
+            code="cannot_take",
+        )
+    change = change_assignment(locked, by, locked.version, group=locked.group, assignee=by)
+    _record_assignment(change, AssignmentKind.TAKE, by, request=request)
+    return change.ticket
+
+
+@transaction.atomic
+def assign_ticket(
+    ticket: Ticket,
+    group: SupportGroup,
+    user: User | None = None,
+    *,
+    by: User,
+    expected_version: int | None = None,
+    request: HttpRequest | None = None,
+) -> Ticket:
+    """TKT-03: Coordinador and Administrador give the ticket to ``group`` and, optionally,
+    to ``user`` (an available member of the group). Without user the ticket waits in the
+    group's queue in Nuevo; with user, Nuevo becomes Asignado and other states are kept.
+    """
+    locked = lock_ticket(ticket, _version(ticket, expected_version))
+    ensure_can(by, ASSIGN_TICKET, locked)
+    _check_group(group)
+    if user is not None:
+        _check_assignable(user, group)
+    if locked.group_id == group.pk and locked.assignee_id == (user.pk if user else None):
+        raise BusinessRuleViolation(
+            _("El ticket ya tiene ese grupo y ese agente."), code="assignment_unchanged"
+        )
+    change = change_assignment(locked, by, locked.version, group=group, assignee=user)
+    _record_assignment(change, AssignmentKind.ASSIGN, by, request=request)
+    return change.ticket
+
+
+@transaction.atomic
+def escalate_ticket(
+    ticket: Ticket,
+    to_group: SupportGroup,
+    reason: str,
+    user: User | None = None,
+    *,
+    by: User,
+    expected_version: int | None = None,
+    request: HttpRequest | None = None,
+) -> Ticket:
+    """TKT-03, spec 2.5 rule 5: functional escalation to another group, with a reason.
+
+    An Agente escalates only to a group of a higher level than the current one; Coordinador
+    and Administrador to any other group. With ``user`` (an available member of
+    ``to_group``) the state is kept (Nuevo becomes Asignado); without user the ticket goes
+    back to Nuevo in the new group's queue. The SLA and its 75 % warnings never restart.
+    """
+    reason = reason.strip()
+    if not reason:
+        raise BusinessRuleViolation(
+            _("Indique el motivo del escalamiento."), code="escalation_reason_required"
+        )
+    locked = lock_ticket(ticket, _version(ticket, expected_version))
+    ensure_can(by, ESCALATE_TICKET, locked)
+    _check_group(to_group)
+    if locked.group_id == to_group.pk:
+        raise BusinessRuleViolation(
+            _("El ticket ya está en el grupo «%(group)s».") % {"group": to_group.name},
+            code="escalation_same_group",
+        )
+    is_agent = has_role(by, Role.AGENTE) and not is_active_superuser(by)
+    if is_agent and not is_higher_level(to_group, locked.group):
+        raise BusinessRuleViolation(
+            _("Solo puede escalar a un grupo de nivel superior al actual."),
+            code="escalation_level",
+        )
+    if user is not None:
+        _check_assignable(user, to_group)
+    change = change_assignment(
+        locked, by, locked.version, group=to_group, assignee=user, reason=reason
+    )
+    _record_assignment(change, AssignmentKind.ESCALATE, by, reason=reason, request=request)
+    return change.ticket
+
+
+@transaction.atomic
+def release_user_tickets(user: User, *, by: User | None = None) -> int:
+    """USR-03: the open tickets of ``user`` go back, without agent, to their group's queue
+    in Nuevo; from En espera the SLA pause is closed first (workflow). Returns how many.
+
+    Triggered by the system when ``user`` is deactivated (event ``user_deactivated``), so it
+    checks no permission; ``by`` is who deactivated them.
+    """
+    released = 0
+    pks = Ticket.objects.filter(assignee=user, status__in=OPEN_STATUSES).order_by("pk")
+    for pk in pks.values_list("pk", flat=True):
+        # Locked before reading the version, so a concurrent edit waits instead of failing.
+        current = Ticket.objects.select_for_update().get(pk=pk)
+        change = change_assignment(
+            current,
+            by,
+            current.version,
+            group=current.group,
+            assignee=None,
+            reason=_("Usuario desactivado"),
+        )
+        _record_assignment(change, AssignmentKind.RELEASE, by, reason=_("Usuario desactivado"))
+        released += 1
+    return released
+
+
+def on_user_deactivated(*, user_id: int, by_id: int | None = None, **_data: object) -> None:
+    """Subscriber of ``user_deactivated`` (apps.core.events; USR-03)."""
+    user = User.objects.get(pk=user_id)
+    by = User.objects.filter(pk=by_id).first() if by_id is not None else None
+    release_user_tickets(user, by=by)

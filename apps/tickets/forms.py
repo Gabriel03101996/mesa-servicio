@@ -1,4 +1,5 @@
-"""Forms of the new ticket screen and of the ticket list (TKT-01, TKT-02, TKT-08; spec 6.4).
+"""Forms of the new ticket screen, the ticket list and the assignment panel
+(TKT-01, TKT-02, TKT-03, TKT-08; spec 6.4).
 
 Forms only validate input; ``apps.tickets.services`` creates the ticket. The category
 cascade (servicio -> categoría -> subcategoría) is filtered by the submitted parent, so
@@ -7,7 +8,7 @@ only consistent combinations validate.
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 from django import forms
 from django.core.exceptions import ValidationError
@@ -19,8 +20,13 @@ from apps.catalog.models import Category, Impact, Priority, Service, TicketType,
 from apps.contracts.models import Entity
 from apps.contracts.selectors import active_entities
 from apps.staff.models import LINKABLE_ROLES, SupportGroup
-from apps.tickets.models import Channel, TicketStatus
-from apps.tickets.selectors import TicketFilters
+from apps.tickets.models import Channel, Ticket, TicketStatus
+from apps.tickets.selectors import (
+    TicketFilters,
+    assignable_agents,
+    assignment_groups,
+    escalation_groups,
+)
 from apps.tickets.services import FILTER_NAME_MAX_LENGTH, MANUAL_CHANNELS, NewContact
 
 SELECT = {"class": "form-select"}
@@ -331,3 +337,100 @@ class SavedFilterForm(forms.Form):
         max_length=FILTER_NAME_MAX_LENGTH,
         widget=forms.TextInput(attrs={**TEXT, "autocomplete": "off"}),
     )
+
+
+# --- Assignment panel (TKT-03) ---------------------------------------------------------------
+
+
+def _version_field() -> forms.IntegerField:
+    """The ticket version the user saw (TKT-11 optimistic locking)."""
+    return forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+
+
+class AgentChoiceField(forms.ModelChoiceField):
+    """People are shown by name (the email when they have none)."""
+
+    def label_from_instance(self, obj: Any) -> str:
+        return str(obj.full_name or obj.email)
+
+
+def _agent_field() -> forms.ModelChoiceField:
+    return AgentChoiceField(
+        label=_("Agente"),
+        queryset=User.objects.none(),
+        required=False,
+        empty_label=_("Sin agente (queda en la cola del grupo)"),
+        widget=forms.Select(attrs=SELECT),
+        help_text=_("Solo aparecen las personas del grupo disponibles hoy."),
+    )
+
+
+def _picked_group(groups: QuerySet[SupportGroup], value: Any) -> SupportGroup | None:
+    if not str(value or "").isdigit():
+        return None
+    return groups.filter(pk=value).first()
+
+
+class TakeForm(forms.Form):
+    """TKT-03 "Tomar": only the version."""
+
+    version = _version_field()
+
+
+class AssignForm(forms.Form):
+    """TKT-03: group and, optionally, an agent available today in that group."""
+
+    group = forms.ModelChoiceField(
+        label=_("Grupo"),
+        queryset=SupportGroup.objects.none(),
+        widget=forms.Select(attrs=SELECT),
+    )
+    user = _agent_field()
+    version = _version_field()
+
+    group_field = "group"
+
+    def __init__(self, *args: Any, ticket: Ticket, by: User, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        groups = self.group_choices(ticket, by)
+        cast(forms.ModelChoiceField, self.fields[self.group_field]).queryset = groups
+        selected = _picked_group(groups, self.data.get(self.group_field)) if self.is_bound else None
+        if not self.is_bound:
+            self.initial.setdefault("version", ticket.version)
+            selected = self.initial_group(ticket, groups)
+            if selected is not None:
+                self.initial.setdefault(self.group_field, selected.pk)
+        cast(forms.ModelChoiceField, self.fields["user"]).queryset = (
+            assignable_agents(selected) if selected is not None else User.objects.none()
+        )
+
+    def group_choices(self, ticket: Ticket, by: User) -> QuerySet[SupportGroup]:
+        return assignment_groups()
+
+    def initial_group(self, ticket: Ticket, groups: QuerySet[SupportGroup]) -> SupportGroup | None:
+        return groups.filter(pk=ticket.group_id).first() if ticket.group_id else None
+
+
+class EscalateForm(AssignForm):
+    """TKT-03, spec 6.4 "Escalar": target group, reason and an optional agent."""
+
+    group = None  # type: ignore[assignment]
+    to_group = forms.ModelChoiceField(
+        label=_("Grupo de destino"),
+        queryset=SupportGroup.objects.none(),
+        widget=forms.Select(attrs=SELECT),
+    )
+    reason = forms.CharField(
+        label=_("Motivo del escalamiento"),
+        widget=forms.Textarea(attrs={**TEXT, "rows": 3}),
+    )
+
+    group_field = "to_group"
+    field_order = ("to_group", "user", "reason", "version")
+
+    def group_choices(self, ticket: Ticket, by: User) -> QuerySet[SupportGroup]:
+        allowed = [group.pk for group in escalation_groups(by, ticket)]
+        return SupportGroup.objects.filter(pk__in=allowed).order_by("name")
+
+    def initial_group(self, ticket: Ticket, groups: QuerySet[SupportGroup]) -> SupportGroup | None:
+        return None

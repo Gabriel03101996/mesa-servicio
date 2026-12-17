@@ -1,0 +1,4 @@
+{% load i18n %}{# TKT-03: people of the chosen group available today (tickets.views.agent_options). #}
+<option value="">{% trans "Sin agente (queda en la cola del grupo)" %}</option>
+{% for agent in agents %}<option value="{{ agent.pk }}">{{ agent.full_name|default:agent.email }}</option>
+{% endfor %}

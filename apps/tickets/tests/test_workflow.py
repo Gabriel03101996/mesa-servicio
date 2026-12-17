@@ -36,6 +36,10 @@ def test_tkt06_table_matches_spec_2_5() -> None:
         (S.ASSIGNED, S.CANCELLED),
         (S.IN_PROGRESS, S.CANCELLED),
         (S.ON_HOLD, S.CANCELLED),
+        # Back to the queue (spec 2.5 rule 5, TKT-03).
+        (S.ASSIGNED, S.NEW),
+        (S.IN_PROGRESS, S.NEW),
+        (S.ON_HOLD, S.NEW),
     }
     assert allowed_targets(S.CLOSED) == []
     assert allowed_targets(S.CANCELLED) == []

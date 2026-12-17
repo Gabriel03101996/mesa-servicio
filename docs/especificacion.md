@@ -103,7 +103,7 @@ Cerrado y Cancelado son finales. Cualquier estado abierto puede pasar a Cancelad
 2. Desde Resuelto, el ticket pasa solo a Cerrado a los 3 días hábiles sin respuesta; si el solicitante responde dentro de ese plazo, se reabre a En progreso y el SLA de resolución se reanuda.
 3. Cerrado es final: una respuesta posterior crea un ticket nuevo vinculado al anterior.
 4. Cancelado aplica a duplicados o solicitudes improcedentes y exige motivo.
-5. El escalamiento funcional (nivel 1 → 2 → 3) cambia el grupo asignado sin cambiar el estado.
+5. El escalamiento funcional (nivel 1 → 2 → 3) cambia el grupo asignado. Si se escala a un agente del grupo de destino, el ticket conserva su estado (un ticket Nuevo pasa a Asignado); si se escala solo al grupo, vuelve a Nuevo en la cola de ese grupo. Escalar nunca reinicia el SLA ni sus avisos. Las transiciones Asignado, En progreso o En espera → Nuevo (devolver a la cola) solo las usan la asignación, el escalamiento y la liberación de tickets de un usuario desactivado (USR-03); al salir de En espera se cierra la pausa del SLA.
 
 ### 2.6 Seguimiento de tareas con criterios PMI/PMBOK
 
@@ -309,7 +309,7 @@ Barra lateral izquierda fija, plegable en móvil, con ocho entradas en este orde
 | Pantalla | Contenido | Acción principal |
 | --- | --- | --- |
 | Inicio | Tarjetas de indicadores, gráfico de tendencia, lista "Por vencer" | Clic en un indicador |
-| Lista de tickets | Pestañas de vistas (Mis tickets, Sin asignar, Por vencer, Incumplidos), filtros en una fila, tabla con número, asunto, solicitante, prioridad, estado, SLA restante y asignado | Nuevo ticket |
+| Lista de tickets | Pestañas de vistas (Mis tickets, Sin asignar, Por vencer, Incumplidos), filtros en una fila, tabla con número, asunto, solicitante, prioridad, estado, SLA restante, grupo (solo personal interno) y asignado | Nuevo ticket |
 | Detalle de ticket | Columna izquierda (70 %): hilo cronológico y caja de respuesta con pestañas "Responder al usuario" y "Nota interna". Columna derecha (30 %): estado, prioridad, SLA, asignación, categoría, entidad, contrato, tickets vinculados | Responder |
 | Tablero de tareas | Cuatro columnas; tarjeta con título, responsable, barra de avance con %, semáforo y fecha fin | Nueva tarea |
 | Agenda | Calendario mensual con leyenda de colores y filtros | Nuevo evento |
