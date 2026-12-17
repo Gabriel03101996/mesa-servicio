@@ -253,6 +253,26 @@ def test_tkt08_search_without_accents_finds_accented_subject(world: TicketWorld,
     assert list(list_tickets(coordinator, V.ALL, TicketFilters(search=term))) == [hit]
 
 
+@pytest.mark.parametrize(
+    ("subject", "term"),
+    [
+        ("Error al autorizar comprobante", "Autorización"),
+        ("Autorización de egreso", "autorizar"),
+        ("Autorización de egreso", "autorizacion"),
+        ("Autorización de egreso", "autorización egreso"),
+    ],
+)
+def test_tkt08_search_matches_related_word_forms(
+    world: TicketWorld, subject: str, term: str
+) -> None:
+    """Migration 0005: spanish stems "autorización" and "autorizar" alike; es_unaccent keeps
+    the match without accents."""
+    hit = world.new_ticket(subject=subject)
+    world.new_ticket(subject="Impresora sin tóner")
+    coordinator = user_with_role(Role.COORDINADOR)
+    assert list(list_tickets(coordinator, V.ALL, TicketFilters(search=term))) == [hit]
+
+
 def test_tkt08_search_in_description(world: TicketWorld) -> None:
     hit = world.new_ticket(description="El certificado de firma digital venció ayer.")
     world.new_ticket()

@@ -239,7 +239,9 @@ REQUESTER_VIEWS: tuple[TicketView, ...] = (TicketView.REQUESTS,)
 
 # TKT-02: readable numbers such as SD-2026-000123 (the URL pattern of the record).
 _NUMBER = re.compile(r"^[A-Z]{2,5}-\d{4}-\d+$")
-SEARCH_CONFIG = "public.es_unaccent"  # text search configuration of migration 0002
+# Text search configurations of the search vector (migrations 0002 and 0005): es_unaccent
+# matches a word with or without accents; spanish stems "autorización" like "autorizar".
+SEARCH_CONFIGS: tuple[str, ...] = ("public.es_unaccent", "pg_catalog.spanish")
 
 
 def available_views(user: UserLike) -> tuple[TicketView, ...]:
@@ -287,10 +289,17 @@ def _view_condition(user: UserLike, view: TicketView, now: dt.datetime) -> Q:
 
 
 def _search_condition(text: str) -> Q:
-    """Exact number, full text (accent-blind, spec 8.3) or requester by name or email."""
+    """Exact number, full text (spec 8.3) or requester by name or email.
+
+    The full text query is the OR of both configurations, matching the vector built with
+    both (migration 0005).
+    """
     if _NUMBER.fullmatch(text.upper()):
         return Q(number=text.upper())
-    query = SearchQuery(text, config=SEARCH_CONFIG, search_type="websearch")
+    unaccented, spanish = (
+        SearchQuery(text, config=config, search_type="websearch") for config in SEARCH_CONFIGS
+    )
+    query = unaccented | spanish
     return (
         Q(search_vector=query)
         | Q(requester__name__unaccent__icontains=text)
