@@ -238,6 +238,7 @@ def ticket_list(request: HttpRequest) -> HttpResponse:
         "can_create": can(request.user, CREATE_TICKET),
     }
     partial = _is_partial_htmx(request)
+    context["partial"] = partial
     template = "tickets/_ticket_table.html" if partial else "tickets/ticket_list.html"
     response = render(request, template, context)
     patch_vary_headers(response, ["HX-Request"])
@@ -248,16 +249,30 @@ def _posted_query(request: HttpRequest) -> dict[str, str]:
     return {key: request.POST[key] for key in FILTER_PARAMS if request.POST.get(key)}
 
 
+def _go_to(request: HttpRequest, url: str) -> HttpResponse:
+    """Redirect; to an htmx request, a full navigation (HX-Redirect) so the page reloads with
+    its controls and messages."""
+    if request.headers.get("HX-Request") == "true":
+        response = HttpResponse(status=204)
+        response["HX-Redirect"] = url
+        return response
+    return redirect(url)
+
+
 @login_required
 @require_POST
 @permission_required(SAVE_FILTERS)
 def saved_filter_create(request: HttpRequest) -> HttpResponse:
-    """TKT-08: save the list's current filters under a name and go back to them."""
+    """TKT-08: save the list's current filters under a name and go back to them.
+
+    The screen sends the filter row's values at the moment of the click (htmx
+    ``hx-include``); without JavaScript, the copy the page rendered.
+    """
     query = _posted_query(request)
     form = SavedFilterForm(request.POST)
     if not form.is_valid():
         messages.error(request, _("Escriba un nombre de hasta 60 caracteres para el filtro."))
-        return redirect(_list_url(query))
+        return _go_to(request, _list_url(query))
     try:
         saved = save_filter(
             user=request.user,  # type: ignore[arg-type]
@@ -266,9 +281,9 @@ def saved_filter_create(request: HttpRequest) -> HttpResponse:
         )
     except BusinessRuleViolation as exc:
         messages.error(request, exc.user_message)
-        return redirect(_list_url(query))
+        return _go_to(request, _list_url(query))
     messages.success(request, _("Filtro «%(name)s» guardado") % {"name": saved.name})
-    return redirect(_list_url(saved.query))
+    return _go_to(request, _list_url(saved.query))
 
 
 @login_required

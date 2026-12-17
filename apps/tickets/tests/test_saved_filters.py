@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from html.parser import HTMLParser
+from typing import Any
+
 import pytest
 from django.db import IntegrityError
 from django.http import Http404
@@ -118,3 +121,123 @@ def test_tkt08_requester_cannot_save_filters(world: TicketWorld, client: Client)
 def test_tkt08_saved_filter_views_accept_only_post(world: TicketWorld, client: Client) -> None:
     login_verified(client, user_with_role(Role.AGENTE))
     assert client.get(SAVE_URL).status_code == 405
+
+
+# --- What the screen really sends (regression: only the search text was saved) -------------
+
+
+class FormsParser(HTMLParser):
+    """Forms of a page as a browser with JavaScript sees them: ``<noscript>`` content is
+    text, not controls. Collects each form's attributes and its named controls."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.forms: list[dict[str, Any]] = []
+        self._form: dict[str, Any] | None = None
+        self._select: str | None = None
+        self._noscript = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = {name: value or "" for name, value in attrs}
+        if tag == "noscript":
+            self._noscript += 1
+        if self._noscript:
+            return
+        if tag == "form":
+            self._form = {"attrs": attributes, "fields": {}}
+            self.forms.append(self._form)
+        elif self._form is not None and tag == "input" and attributes.get("name"):
+            if attributes.get("type") not in ("submit", "button"):
+                self._form["fields"][attributes["name"]] = attributes.get("value", "")
+        elif self._form is not None and tag == "select" and attributes.get("name"):
+            self._select = attributes["name"]
+            self._form["fields"][self._select] = ""
+        elif self._select and tag == "option" and "selected" in attributes:
+            assert self._form is not None
+            self._form["fields"][self._select] = attributes.get("value", "")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "noscript":
+            self._noscript -= 1
+        elif tag == "form":
+            self._form = None
+        elif tag == "select":
+            self._select = None
+
+
+def _forms(html: str) -> list[dict[str, Any]]:
+    parser = FormsParser()
+    parser.feed(html)
+    return parser.forms
+
+
+def _screen_save(client: Client, opened: str, chosen: dict[str, str], name: str) -> Any:
+    """Open ``opened``, choose ``chosen`` in the filter row (htmx replaces only the table,
+    so no form is re-rendered) and press "Guardar filtros" as the browser would."""
+    forms = _forms(client.get(opened).content.decode())
+    # The filter row (htmx GET), not the global search of the top bar.
+    [filters] = [f for f in forms if f["attrs"].get("hx-get") == URL]
+    filters["fields"].update(chosen)  # the user's choices live in the page's controls
+    [save] = [
+        f
+        for f in forms
+        if SAVE_URL in (f["attrs"].get("hx-post", ""), f["attrs"].get("action", ""))
+    ]
+    data = dict(save["fields"])
+    include = save["attrs"].get("hx-include", "")
+    if include:  # htmx adds the values of the included form at the moment of the click
+        [included] = [f for f in forms if f["attrs"].get("id") == include.lstrip("#")]
+        data = {**included["fields"], **data}
+    data["name"] = name
+    url = save["attrs"].get("hx-post") or save["attrs"]["action"]
+    headers = {"HX-Request": "true"} if save["attrs"].get("hx-post") else {}
+    return client.post(url, data, headers=headers)
+
+
+def test_tkt08_screen_saves_search_and_every_select(world: TicketWorld, client: Client) -> None:
+    """Chosen after opening the page: two selects, the search and the other selects."""
+    login_verified(client, user_with_role(Role.COORDINADOR))
+    group = world.group
+    chosen = {
+        "q": "nomina",
+        "status": "assigned",
+        "priority": "P4",
+        "type": str(world.new_ticket().ticket_type_id),
+        "group": str(group.pk),
+        "entity": str(world.requester.entity_id),
+        "assignee": str(world.agent.pk),
+    }
+    _screen_save(client, "/tickets/?view=all", chosen, "Todo")
+    assert SavedFilter.objects.get().query == {"view": "all", **chosen}
+
+
+def test_tkt08_screen_saves_values_changed_after_a_search_from_the_top_bar(
+    world: TicketWorld, client: Client
+) -> None:
+    """The reported case: opened from the global search (q in the URL), then two selects."""
+    login_verified(client, user_with_role(Role.COORDINADOR))
+    chosen = {"q": "nomina", "status": "assigned", "priority": "P4"}
+    _screen_save(client, "/tickets/?view=all&q=nomina", chosen, "Desde la barra")
+    assert SavedFilter.objects.get().query == {"view": "all", **chosen}
+
+
+def test_tkt08_htmx_save_navigates_to_the_saved_filter(world: TicketWorld, client: Client) -> None:
+    """htmx posts the form: a full navigation (HX-Redirect) reloads controls and messages."""
+    login_verified(client, user_with_role(Role.AGENTE))
+    response = client.post(
+        SAVE_URL, {"name": "P1", "view": "due", "priority": "P1"}, headers={"HX-Request": "true"}
+    )
+    assert response.status_code == 204
+    assert response["HX-Redirect"] == "/tickets/?view=due&priority=P1"
+    invalid = client.post(SAVE_URL, {"name": "", "view": "due"}, headers={"HX-Request": "true"})
+    assert invalid["HX-Redirect"] == "/tickets/?view=due"
+
+
+def test_tkt08_without_javascript_the_page_copy_is_sent(world: TicketWorld, client: Client) -> None:
+    """Without JavaScript each filter change reloads the page; the save form carries that
+    page's filters inside <noscript>, which a browser with JavaScript ignores."""
+    login_verified(client, user_with_role(Role.AGENTE))
+    html = client.get(f"{URL}?view=due&priority=P1&q=red").content.decode()
+    noscript = html.split("<noscript>", 1)[1].split("</noscript>", 1)[0]
+    for name, value in (("view", "due"), ("q", "red"), ("priority", "P1")):
+        assert f'<input type="hidden" name="{name}" value="{value}">' in noscript

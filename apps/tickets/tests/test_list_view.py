@@ -13,6 +13,7 @@ from apps.accounts.models import User
 from apps.accounts.tests.factories import ContactFactory, UserFactory
 from apps.accounts.tests.mfa import login_verified
 from apps.core.permissions import Role
+from apps.core.tests.helpers import clear_filters
 from apps.staff.tests.factories import SupportGroupFactory
 from apps.tickets.models import TicketStatus
 from apps.tickets.tests.factories import TicketWorld, user_with_role
@@ -231,3 +232,45 @@ def test_tkt08_empty_state_with_filters_offers_to_clear(world: TicketWorld, clie
     logged(client, user_with_role(Role.COORDINADOR))
     html = client.get(URL + "?view=due&priority=P1").content.decode()
     assert "Limpiar filtros" in html and 'href="/tickets/?view=due"' in html
+
+
+# --- "Limpiar filtros" in the filter row --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("query", "href"),
+    [
+        ("?view=all", None),
+        ("?view=due", None),
+        ("?view=all&status=nope&priority=P9", None),  # invalid values are not filters
+        ("?view=all&q=nomina", "/tickets/?view=all"),
+        ("?view=due&priority=P1", "/tickets/?view=due"),  # keeps the current tab
+        ("?view=breached&status=assigned&q=x", "/tickets/?view=breached"),
+    ],
+)
+def test_tkt08_clear_filters_link_only_with_active_filters(
+    world: TicketWorld, client: Client, query: str, href: str | None
+) -> None:
+    logged(client, user_with_role(Role.COORDINADOR))
+    slot = clear_filters(client.get(URL + query).content.decode())
+    assert slot == {"id": "limpiar-filtros-tickets", "oob": False, "href": href}
+
+
+def test_tkt08_clear_filters_follows_htmx_changes(world: TicketWorld, client: Client) -> None:
+    """htmx replaces only the table: the slot travels out of band, so the link appears and
+    disappears without reloading the page."""
+    logged(client, user_with_role(Role.COORDINADOR))
+    shown = clear_filters(client.get(URL + "?view=due&priority=P2", headers=HTMX).content.decode())
+    assert shown == {"id": "limpiar-filtros-tickets", "oob": True, "href": "/tickets/?view=due"}
+    hidden = clear_filters(client.get(URL + "?view=due", headers=HTMX).content.decode())
+    assert hidden == {"id": "limpiar-filtros-tickets", "oob": True, "href": None}
+
+
+def test_tkt08_clear_filters_link_resets_the_controls(world: TicketWorld, client: Client) -> None:
+    world.new_ticket()
+    logged(client, user_with_role(Role.COORDINADOR))
+    href = clear_filters(client.get(URL + "?view=all&priority=P1").content.decode())["href"]
+    html = client.get(href).content.decode()
+    assert len(parse(html.encode()).rows) == 1
+    assert 'value="P1" selected' not in html
+    assert clear_filters(html)["href"] is None

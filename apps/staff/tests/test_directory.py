@@ -18,6 +18,7 @@ from apps.accounts.tests.mfa import login_verified
 from apps.catalog.tests.factories import ServiceFactory
 from apps.core.models import AuditAction, AuditEvent
 from apps.core.permissions import Role, can
+from apps.core.tests.helpers import clear_filters
 from apps.staff.models import StaffMember, StaffStatus, SupportLevel
 from apps.staff.rules import LIST_MEMBERS
 from apps.staff.selectors import list_staff, looks_like_document
@@ -510,3 +511,32 @@ def test_per03_record_query_count_is_constant(
     big.skills.set(ServiceFactory.create_batch(5))
     with django_assert_num_queries(with_one):
         assert client.get(detail_url(big)).status_code == 200
+
+
+# --- "Limpiar filtros" in the filter row (same behavior as /tickets/) -------------------------
+
+
+@pytest.mark.parametrize(
+    ("query", "href"),
+    [
+        ("", None),
+        ("?level=N9&status=nope", None),  # invalid values are not filters
+        ("?q=ana", URL),
+        ("?level=N1", URL),
+        ("?status=active&q=x", URL),
+    ],
+)
+def test_per03_clear_filters_link_only_with_active_filters(
+    client: Client, query: str, href: str | None
+) -> None:
+    logged(client, Role.COORDINADOR)
+    slot = clear_filters(client.get(URL + query).content.decode())
+    assert slot == {"id": "limpiar-filtros-personal", "oob": False, "href": href}
+
+
+def test_per03_clear_filters_follows_htmx_changes(client: Client) -> None:
+    logged(client, Role.COORDINADOR)
+    shown = clear_filters(client.get(URL + "?level=N2", headers=HTMX).content.decode())
+    assert shown == {"id": "limpiar-filtros-personal", "oob": True, "href": URL}
+    hidden = clear_filters(client.get(URL, headers=HTMX).content.decode())
+    assert hidden == {"id": "limpiar-filtros-personal", "oob": True, "href": None}

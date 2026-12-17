@@ -20,6 +20,7 @@ from apps.accounts.tests.mfa import login_verified
 from apps.contracts.models import Entity
 from apps.contracts.tests.factories import EntityFactory
 from apps.core.permissions import Role, can
+from apps.core.tests.helpers import clear_filters
 
 pytestmark = pytest.mark.django_db
 
@@ -311,3 +312,31 @@ def test_usr06_query_count_is_constant_with_5_and_30_users(
     _seed(25)  # 30 users
     with django_assert_num_queries(with_five):
         assert admin_client.get(URL).status_code == 200
+
+
+# --- "Limpiar filtros" in the filter row (same behavior as /tickets/) -------------------------
+
+
+@pytest.mark.parametrize(
+    ("query", "href"),
+    [
+        ("", None),
+        ("?role=Nope&status=nope", None),  # invalid values are not filters
+        ("?q=ana", URL),
+        (f"?role={Role.AGENTE.value}", URL),
+        (f"?role={Role.CONSULTA.value}&q=x", URL),
+    ],
+)
+def test_usr06_clear_filters_link_only_with_active_filters(
+    admin_client: Client, query: str, href: str | None
+) -> None:
+    slot = clear_filters(admin_client.get(URL + query).content.decode())
+    assert slot == {"id": "limpiar-filtros-usuarios", "oob": False, "href": href}
+
+
+def test_usr06_clear_filters_follows_htmx_changes(admin_client: Client) -> None:
+    htmx = {"HX-Request": "true"}
+    shown = clear_filters(admin_client.get(URL + "?q=ana", headers=htmx).content.decode())
+    assert shown == {"id": "limpiar-filtros-usuarios", "oob": True, "href": URL}
+    hidden = clear_filters(admin_client.get(URL, headers=htmx).content.decode())
+    assert hidden == {"id": "limpiar-filtros-usuarios", "oob": True, "href": None}

@@ -47,3 +47,4 @@
   {% include "components/empty_state.html" with title=empty_title text=empty_text action_label=clear_label action_url=clear_url icon="people" only %}
 {% endif %}
 </div>
+{% if partial %}{# htmx: the filter row's "Limpiar filtros" follows the filters (out of band). #}{% include "components/clear_filters.html" with slot_id="limpiar-filtros-usuarios" url=clear_url active=has_filters oob=True only %}{% endif %}

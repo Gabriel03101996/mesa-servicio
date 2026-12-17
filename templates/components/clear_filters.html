@@ -1,0 +1,10 @@
+{% load i18n %}{% comment %}
+"Limpiar filtros" slot of a list's filter row (TKT-08, USR-06, PER-03). Parameters:
+  slot_id  id of the slot, e.g. "limpiar-filtros-tickets" (required)
+  url      the list without filters (for tickets, keeping the current tab) (required)
+  active   whether any filter or search is active: only then the link shows
+  oob      True in the htmx response that replaces only the table: the slot travels out of
+           band (hx-swap-oob), so it appears or disappears with the filters
+The link is a plain link: the page reloads with empty controls.
+Example: {% include "components/clear_filters.html" with slot_id="limpiar-filtros-personal" url=clear_url active=has_filters only %}
+{% endcomment %}<div id="{{ slot_id }}" class="col-12 col-md-auto align-self-center"{% if oob %} hx-swap-oob="true"{% endif %}>{% if active %}<a href="{{ url }}" class="btn btn-link px-0" data-clear-filters><i class="bi bi-x-circle" aria-hidden="true"></i> {% trans "Limpiar filtros" %}</a>{% endif %}</div>

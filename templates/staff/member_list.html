@@ -31,6 +31,7 @@
     {% trans "Buscar" as search_label %}
     {% include "components/button.html" with label=search_label icon="search" variant="secondary" name="buscar" value="1" only %}
   </div>
+  {% include "components/clear_filters.html" with slot_id="limpiar-filtros-personal" url=clear_url active=has_filters only %}
   </div>
 </form>
 

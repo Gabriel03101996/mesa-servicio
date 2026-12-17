@@ -12,6 +12,7 @@ from django.core.paginator import Paginator
 from django.db.models import Field
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils.cache import patch_vary_headers
 from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
@@ -109,14 +110,19 @@ def member_list(request: HttpRequest) -> HttpResponse:
             request=request,
         )
     page_obj = Paginator(result.members, MEMBERS_PER_PAGE).get_page(request.GET.get("page"))
+    partial = _is_partial_htmx(request)
+    params = form.query_params()
     context = {
         "form": form,
         "page_obj": page_obj,
         "members": page_obj.object_list,
-        "filter_query": urlencode(form.query_params()),
+        "filter_query": urlencode(params),
+        "has_filters": bool(params),  # "Limpiar filtros" in the filter row
+        "clear_url": reverse("staff:member_list"),
+        "partial": partial,
         "can_create": can(request.user, CREATE_MEMBER),
     }
-    template = "staff/_member_table.html" if _is_partial_htmx(request) else "staff/member_list.html"
+    template = "staff/_member_table.html" if partial else "staff/member_list.html"
     response = render(request, template, context)
     patch_vary_headers(response, ["HX-Request"])
     return response

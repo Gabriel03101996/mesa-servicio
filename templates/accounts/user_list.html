@@ -26,6 +26,7 @@
     {% trans "Filtrar" as filter_label %}
     {% include "components/button.html" with label=filter_label icon="funnel" variant="secondary" only %}
   </div>
+  {% include "components/clear_filters.html" with slot_id="limpiar-filtros-usuarios" url=clear_url active=has_filters only %}
 </form>
 
 {% include "accounts/_user_table.html" %}

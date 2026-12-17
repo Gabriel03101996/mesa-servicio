@@ -25,6 +25,7 @@ from django.core.paginator import Paginator
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render, resolve_url
 from django.template.response import TemplateResponse
+from django.urls import reverse
 from django.utils.cache import patch_vary_headers
 from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -98,19 +99,22 @@ def user_list(request: HttpRequest) -> HttpResponse:
     page_obj = Paginator(list_users(**form.filters()), USERS_PER_PAGE).get_page(
         request.GET.get("page")
     )
+    partial = _is_partial_htmx(request)
+    params = form.query_params()
     context = {
         "form": form,
         "page_obj": page_obj,
         "users": page_obj.object_list,
-        "filter_query": urlencode(form.query_params()),
+        "filter_query": urlencode(params),
+        "has_filters": bool(params),  # "Limpiar filtros" in the filter row
+        "clear_url": reverse("accounts:user_list"),
+        "partial": partial,
         # USR-01, USR-02: the Coordinador sees the list without these actions (spec 3).
         "can_create": can(request.user, CREATE_USER),
         "can_edit": can(request.user, EDIT_USER),
         "can_deactivate": can(request.user, DEACTIVATE_USER),  # USR-03
     }
-    template = (
-        "accounts/_user_table.html" if _is_partial_htmx(request) else "accounts/user_list.html"
-    )
+    template = "accounts/_user_table.html" if partial else "accounts/user_list.html"
     response = render(request, template, context)
     patch_vary_headers(response, ["HX-Request"])
     return response

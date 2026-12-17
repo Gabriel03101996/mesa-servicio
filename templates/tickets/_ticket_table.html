@@ -86,3 +86,4 @@
   {% endif %}
 {% endif %}
 </div>
+{% if partial %}{# htmx: the filter row's "Limpiar filtros" follows the filters (out of band). #}{% include "components/clear_filters.html" with slot_id="limpiar-filtros-tickets" url=clear_url active=has_filters oob=True only %}{% endif %}
