@@ -1,0 +1,5 @@
+{% load i18n %}{# TKT-01: options of the category cascade (servicio -> categoría -> subcategoría). #}
+<option value="">---------</option>
+{% for option in options %}<option value="{{ option.pk }}">{{ option.name }}</option>
+{% endfor %}
+{% if clear_subcategories %}<select id="id_subcategory" hx-swap-oob="innerHTML"><option value="">---------</option></select>{% endif %}

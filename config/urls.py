@@ -36,6 +36,8 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("administracion/", include("apps.accounts.urls")),
     # PER-01, PER-03, PER-05: staff directory and records.
     path("personal/", include("apps.staff.urls")),
+    # TKT-01, TKT-02: new ticket and ticket record.
+    path("tickets/", include("apps.tickets.urls")),
     # USR-01: public page of the activation link emailed to a new user.
     path("activar/<str:uidb64>/<str:token>/", activate, name="activate"),
     # USR-05: public password reset (link valid 1 hour, single use).

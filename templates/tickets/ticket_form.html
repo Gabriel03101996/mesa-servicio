@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Nuevo ticket" %} · {{ block.super }}{% endblock %}
+{% block content %}
+{# TKT-01, TKT-02: one screen (spec 6.4); the view calls services.create_ticket or create_requester_ticket. #}
+<form method="post" novalidate>
+  {% csrf_token %}
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <h1 class="sd-page-title mb-0">{% trans "Nuevo ticket" %}</h1>
+    {# Spec 6.1 rule 1: the main action at the top right. #}
+    {% trans "Crear" as submit_label %}
+    {% include "components/button.html" with label=submit_label icon="check-lg" only %}
+  </div>
+
+  <div class="sd-form-narrow">
+    {% for error in form.non_field_errors %}
+      {% include "components/message.html" with level="error" text=error only %}
+    {% endfor %}
+
+    {% if full_form %}
+    {# Requester: search an existing Contact or register a new one (TKT-01). #}
+    <fieldset class="mb-3" x-data="requesterPicker" data-label="{{ form.requester_label }}">
+      <legend class="sd-block-title">{% trans "Solicitante" %} <span aria-hidden="true">*</span></legend>
+      {{ form.requester }}
+      <p class="mb-2" x-show="hasSelection" x-cloak>
+        <i class="bi bi-person-check" aria-hidden="true"></i>
+        <strong x-text="label"></strong>
+        <button type="button" class="btn btn-link btn-sm" @click="clear">{% trans "Cambiar" %}</button>
+      </p>
+      <div x-show="noSelection">
+        <label class="form-label" for="buscar-solicitante">{% trans "Buscar por correo o nombre" %}</label>
+        <input id="buscar-solicitante" class="form-control" type="search" name="q" autocomplete="off"
+               hx-get="{% url 'tickets:contact_search' %}" hx-trigger="input changed delay:300ms"
+               hx-target="#resultados-solicitante" hx-swap="innerHTML"
+               aria-describedby="{% if form.requester.errors %}{{ form.requester.auto_id }}_error1{% endif %}">
+        <div id="resultados-solicitante" class="mt-2" aria-live="polite"></div>
+        {% for error in form.requester.errors %}<div class="text-danger small mt-1" id="{{ form.requester.auto_id }}_error{{ forloop.counter }}"><i class="bi bi-exclamation-circle" aria-hidden="true"></i> {{ error }}</div>{% endfor %}
+
+        <details class="mt-2"{% if form.new_contact_email.errors or form.new_contact_name.errors or form.new_contact_entity.errors or form.new_contact_email.value %} open{% endif %}>
+          <summary class="mb-2">{% trans "Registrar un solicitante nuevo" %}</summary>
+          {% include "accounts/_field.html" with field=form.new_contact_email %}
+          {% include "accounts/_field.html" with field=form.new_contact_name %}
+          {% include "accounts/_field.html" with field=form.new_contact_entity %}
+        </details>
+      </div>
+    </fieldset>
+    {% endif %}
+
+    {% include "accounts/_field.html" with field=form.ticket_type %}
+    {% include "accounts/_field.html" with field=form.subject %}
+    {% include "accounts/_field.html" with field=form.description %}
+
+    {% if full_form %}
+    <div class="row">
+      <div class="col-sm-6">{% include "accounts/_field.html" with field=form.impact %}</div>
+      <div class="col-sm-6">{% include "accounts/_field.html" with field=form.urgency %}</div>
+    </div>
+
+    {# TKT-02: the computed priority, refreshed when type, impact, urgency or category change. #}
+    <div class="mb-3">
+      <span class="form-label d-block">{% trans "Prioridad calculada" %}</span>
+      <div id="prioridad-calculada" aria-live="polite"
+           hx-get="{% url 'tickets:priority_preview' %}"
+           hx-trigger="load, change from:#id_ticket_type, change from:#id_impact, change from:#id_urgency, change from:#id_category, change from:#id_subcategory, htmx:afterSettle from:#id_category"
+           hx-include="#id_ticket_type, #id_impact, #id_urgency, #id_category, #id_subcategory"></div>
+    </div>
+
+    {# Spec 6.1 rule 5: optional fields folded under "Más detalles". #}
+    <details class="mb-3"{% if form.service.errors or form.category.errors or form.subcategory.errors or form.channel.errors or form.service.value %} open{% endif %}>
+      <summary class="mb-2">{% trans "Más detalles" %}</summary>
+      <div hx-get="{% url 'tickets:category_options' %}" hx-trigger="change from:#id_service"
+           hx-include="#id_service" hx-target="#id_category" hx-swap="innerHTML">
+        {% include "accounts/_field.html" with field=form.service %}
+      </div>
+      <div hx-get="{% url 'tickets:category_options' %}" hx-trigger="change from:#id_category"
+           hx-include="#id_category" hx-target="#id_subcategory" hx-swap="innerHTML">
+        {% include "accounts/_field.html" with field=form.category %}
+      </div>
+      {% include "accounts/_field.html" with field=form.subcategory %}
+      {% include "accounts/_field.html" with field=form.channel %}
+    </details>
+    {% endif %}
+  </div>
+</form>
+{% endblock %}

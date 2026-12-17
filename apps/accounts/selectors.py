@@ -11,7 +11,7 @@ from django_otp.plugins.otp_totp.models import TOTPDevice
 
 from apps.contracts.models import Entity
 
-from .models import User, UserManager
+from .models import Contact, User, UserManager
 
 
 class UserStatus(models.TextChoices):
@@ -104,3 +104,24 @@ def user_from_uidb64(uidb64: str) -> User | None:
 def has_confirmed_mfa(user: User) -> bool:
     """USR-04: True if ``user`` finished the MFA enrollment (a confirmed TOTP device)."""
     return bool(TOTPDevice.objects.filter(user=user, confirmed=True).exists())
+
+
+CONTACT_SEARCH_LIMIT = 10
+CONTACT_SEARCH_MIN_LENGTH = 2
+
+
+def search_contacts(text: str, limit: int = CONTACT_SEARCH_LIMIT) -> QuerySet[Contact]:
+    """TKT-01: active contacts whose email or name contains ``text`` (case and accents ignored).
+
+    Fewer than ``CONTACT_SEARCH_MIN_LENGTH`` characters return nothing, so that typing one
+    letter does not list the whole directory.
+    """
+    text = text.strip()
+    if len(text) < CONTACT_SEARCH_MIN_LENGTH:
+        return Contact.objects.none()
+    return (
+        Contact.objects.filter(is_active=True)
+        .filter(Q(email__unaccent__icontains=text) | Q(name__unaccent__icontains=text))
+        .select_related("entity")
+        .order_by("name", "pk")[:limit]
+    )

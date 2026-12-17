@@ -1,0 +1,14 @@
+{% load i18n %}{# TKT-01: requester search results; requesterPicker (static/js/app.js) takes the clicked one. #}
+{% if contacts %}
+<div class="list-group">
+  {% for contact in contacts %}
+  <button type="button" class="list-group-item list-group-item-action" data-contact
+          data-id="{{ contact.pk }}" data-label="{{ contact.name }} <{{ contact.email }}>" @click="pick">
+    <span class="d-block">{{ contact.name }} · {{ contact.email }}</span>
+    <span class="small text-body-secondary">{{ contact.entity.name }}</span>
+  </button>
+  {% endfor %}
+</div>
+{% elif query|length >= 2 %}
+<p class="small text-body-secondary mb-0">{% blocktrans %}No hay solicitantes que coincidan con «{{ query }}». Regístrelo como solicitante nuevo.{% endblocktrans %}</p>
+{% endif %}

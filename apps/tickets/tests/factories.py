@@ -14,8 +14,11 @@ from apps.accounts.tests.factories import ContactFactory, UserFactory
 from apps.catalog import services as catalog_services
 from apps.catalog.models import Category, ClosureCode, Impact, TicketType, Urgency
 from apps.catalog.tests.factories import CategoryFactory
+from apps.contracts.models import Entity
+from apps.contracts.tests.factories import EntityFactory
+from apps.core.permissions import Role
 from apps.staff.models import SupportGroup
-from apps.staff.tests.factories import SupportGroupFactory
+from apps.staff.tests.factories import StaffMemberFactory, SupportGroupFactory
 from apps.tickets.models import Channel, Ticket, TicketStatus
 from apps.tickets.services import create_ticket
 from apps.tickets.workflow import transition
@@ -29,6 +32,24 @@ def load_itil_defaults() -> None:
     catalog_services.ensure_default_sla_policy()
     catalog_services.ensure_closure_codes()
     catalog_services.ensure_ticket_types()
+
+
+def user_with_role(
+    role: str,
+    *,
+    groups: tuple[SupportGroup, ...] = (),
+    consult: tuple[Entity, ...] = (),
+    **extra: Any,
+) -> User:
+    """A user of ``role``: an Agente with a staff record in ``groups``, a Consulta user
+    with ``consult`` entities (a new one if none)."""
+    user = UserFactory.create(role=role, **extra)
+    if role == Role.AGENTE:
+        member = StaffMemberFactory.create(user=user, full_name=user.full_name)
+        member.groups.add(*groups)
+    if role == Role.CONSULTA:
+        user.consult_entities.add(*(consult or (EntityFactory.create(),)))
+    return user
 
 
 @dataclass
@@ -59,6 +80,7 @@ class TicketWorld:
         prefix: str = "INC",
         impact: str = Impact.LOW,
         urgency: str = Urgency.MEDIUM,
+        channel: str = Channel.WEB,
         **extra: Any,
     ) -> Ticket:
         return create_ticket(
@@ -68,7 +90,7 @@ class TicketWorld:
             requester=self.requester,
             impact=impact,
             urgency=urgency,
-            channel=Channel.WEB,
+            channel=channel,
             by=self.agent,
             **extra,
         )

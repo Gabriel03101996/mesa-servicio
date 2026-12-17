@@ -1,0 +1,2 @@
+{% load i18n %}{# TKT-02: priority computed with apps.tickets.selectors.resolve_priority. #}
+{% if priority %}{% include "components/priority_badge.html" with level=priority|slice:"1:" only %}{% else %}<span class="small text-body-secondary">{% trans "Elija tipo, impacto y urgencia." %}</span>{% endif %}

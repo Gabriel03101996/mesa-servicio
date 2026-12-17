@@ -15,8 +15,16 @@ from django.test.utils import CaptureQueriesContext
 
 from apps.accounts.tests.mfa import login_verified
 from apps.core import navigation
+from apps.tickets.rules import register_rules as register_ticket_rules
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def ticket_rules(isolated_rules: None) -> None:
+    """The "Nuevo ticket" button follows the ``tickets.create_ticket`` rule (T42)."""
+    register_ticket_rules()
+
 
 ALL_ENTRIES = [
     "Inicio",

@@ -1,19 +1,57 @@
-"""Ticket write services (TKT-01; spec 7.3 rule 2).
+"""Ticket write services (TKT-01, TKT-02; spec 7.3 rule 2).
 
-T41 only needs the core of the creation: number, priority, entity and initial SLA. The
-form, automatic assignment, priority override and attachments arrive in T42.
+``create_ticket`` is the only way a ticket is born: web form, phone and, later, mail intake.
+Priority override (TKT-04) and attachments (TKT-05) arrive in later tasks.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from django.db import transaction
+from django.http import HttpRequest
 from django.utils import timezone
+from django.utils.translation import gettext as _
 
 from apps.accounts.models import Contact, User
-from apps.catalog.models import Category, TicketType
-from apps.catalog.selectors import calculate_priority, compute_sla_deadlines
+from apps.accounts.services import create_contact, get_or_create_own_contact
+from apps.catalog.models import Category, Impact, TicketType, Urgency
+from apps.catalog.selectors import compute_sla_deadlines
+from apps.contracts.models import Entity
+from apps.core.audit import record_event
+from apps.core.exceptions import BusinessRuleViolation
+from apps.core.models import AuditAction
+from apps.core.permissions import ensure_can
+from apps.staff.selectors import get_default_group
 from apps.tickets.models import Channel, Ticket, TicketStatus, TicketStatusChange
 from apps.tickets.numbering import next_ticket_number
+from apps.tickets.rules import CREATE_TICKET
+from apps.tickets.selectors import resolve_priority
+
+# Channels of a ticket typed in by a person; Correo is set only by mail intake (MAIL).
+MANUAL_CHANNELS: tuple[str, ...] = (Channel.WEB, Channel.PHONE)
+
+
+@dataclass(frozen=True)
+class NewContact:
+    """A requester to register in the same transaction as the ticket (TKT-01)."""
+
+    email: str
+    name: str
+    entity: Entity
+
+
+def _check_catalog(ticket_type: TicketType, category: Category | None) -> None:
+    if not ticket_type.is_active:
+        raise BusinessRuleViolation(
+            _("El tipo de ticket «%(type)s» está inactivo.") % {"type": ticket_type.name},
+            code="ticket_type_inactive",
+        )
+    if category is not None and not category.is_active:
+        raise BusinessRuleViolation(
+            _("La categoría «%(category)s» está inactiva.") % {"category": category.name},
+            code="category_inactive",
+        )
 
 
 @transaction.atomic
@@ -22,26 +60,48 @@ def create_ticket(
     ticket_type: TicketType,
     subject: str,
     description: str,
-    requester: Contact,
+    requester: Contact | NewContact,
     impact: str,
     urgency: str,
     channel: Channel | str,
     by: User | None,
     category: Category | None = None,
+    request: HttpRequest | None = None,
 ) -> Ticket:
-    """Create a ticket in state Nuevo with its number and SLA deadlines.
+    """Create a ticket in state Nuevo and return it (TKT-01, TKT-02).
 
-    The entity comes from the requester (TKT-01); the priority from the matrix (TKT-02);
-    the deadlines from the default SLA policy until contracts arrive (CON-02; 10.3 rule 1).
+    - Requester: an existing Contact, or a ``NewContact`` registered here.
+    - Entity: the requester's (TKT-01).
+    - Priority: ``resolve_priority`` (matrix for Incidente, category default for Solicitud).
+    - Group: the category's routing with inheritance from the parent (spec 2.2), else none.
+      The state stays Nuevo: Asignado also needs an agent (spec 2.5).
+    - Deadlines: default SLA policy (spec 10.3 rule 1); contracts arrive with CON-02.
+    - Number: yearly policy of T41a; initial ``TicketStatusChange``; audit event.
+
+    Raises ``BusinessRuleViolation`` (inactive type or category, wrong channel, incomplete
+    ITIL configuration) or ``ValidationError`` (duplicate contact).
     """
+    if by is not None:
+        ensure_can(by, CREATE_TICKET)
+    if channel not in MANUAL_CHANNELS:
+        raise BusinessRuleViolation(
+            _("Un ticket creado por una persona entra por el portal web o por teléfono."),
+            code="channel_not_manual",
+        )
+    _check_catalog(ticket_type, category)
+    if isinstance(requester, NewContact):
+        requester = create_contact(
+            email=requester.email, name=requester.name, entity=requester.entity, by=by
+        )
+
     now = timezone.now()
-    priority = calculate_priority(impact, urgency)
+    priority = resolve_priority(ticket_type, impact, urgency, category)
     response_due, resolution_due = compute_sla_deadlines(now, priority)
     ticket = Ticket.objects.create(
         number=next_ticket_number(ticket_type, now),
         ticket_type=ticket_type,
-        subject=subject,
-        description=description,
+        subject=subject.strip(),
+        description=description.strip(),
         requester=requester,
         entity_id=requester.entity_id,
         channel=channel,
@@ -50,6 +110,7 @@ def create_ticket(
         urgency=urgency,
         priority=priority,
         category=category,
+        group=get_default_group(category) if category is not None else None,
         response_due=response_due,
         resolution_due=resolution_due,
         created_by=by,
@@ -58,4 +119,39 @@ def create_ticket(
     TicketStatusChange.objects.create(
         ticket=ticket, from_status="", to_status=TicketStatus.NEW, changed_by=by, changed_at=now
     )
+    record_event(
+        AuditAction.TICKET_CREATED,
+        actor=by,
+        obj=ticket,
+        request=request,
+        detail={"number": ticket.number, "priority": priority, "channel": str(channel)},
+    )
     return ticket
+
+
+@transaction.atomic
+def create_requester_ticket(
+    *,
+    user: User,
+    ticket_type: TicketType,
+    subject: str,
+    description: str,
+    request: HttpRequest | None = None,
+) -> Ticket:
+    """TKT-01: a Solicitante opens a ticket for themself from the portal.
+
+    The requester is their own Contact (created on the fly when missing); impact Medio,
+    urgency Media and channel Web are fixed.
+    """
+    ensure_can(user, CREATE_TICKET)
+    return create_ticket(
+        ticket_type=ticket_type,
+        subject=subject,
+        description=description,
+        requester=get_or_create_own_contact(user),
+        impact=Impact.MEDIUM,
+        urgency=Urgency.MEDIUM,
+        channel=Channel.WEB,
+        by=user,
+        request=request,
+    )

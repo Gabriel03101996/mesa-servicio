@@ -48,4 +48,29 @@ document.addEventListener("alpine:init", () => {
       return this.role === "Consulta";
     },
   }));
+
+  // TKT-01: requester of a new ticket. The htmx search lists contacts as buttons with
+  // data-id and data-label; picking one fills the hidden "requester" field. The label of a
+  // requester picked before a validation error comes back in data-label of the fieldset.
+  window.Alpine.data("requesterPicker", () => ({
+    label: "",
+    init() {
+      this.label = this.$el.dataset.label || "";
+    },
+    pick(event) {
+      const option = event.currentTarget;
+      this.$refs.requester.value = option.dataset.id;
+      this.label = option.dataset.label;
+    },
+    clear() {
+      this.$refs.requester.value = "";
+      this.label = "";
+    },
+    get hasSelection() {
+      return this.label !== "";
+    },
+    get noSelection() {
+      return this.label === "";
+    },
+  }));
 });

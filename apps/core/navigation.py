@@ -11,7 +11,14 @@ from dataclasses import dataclass
 from django.utils.functional import Promise
 from django.utils.translation import gettext_lazy as _
 
-from apps.core.permissions import Role, UserLike, has_role, is_active_superuser, is_active_user
+from apps.core.permissions import (
+    Role,
+    UserLike,
+    can,
+    has_role,
+    is_active_superuser,
+    is_active_user,
+)
 
 ADMIN, COORD, AGENT, REQUESTER, VIEWER = (
     Role.ADMINISTRADOR,
@@ -42,7 +49,8 @@ MENU: tuple[NavItem, ...] = (
     NavItem("admin", _("Administración"), "accounts:user_list", (ADMIN, COORD)),
 )
 
-NEW_TICKET_ROLES: tuple[Role, ...] = (ADMIN, COORD, AGENT, REQUESTER)
+# Action of the rule registered by apps.tickets (core cannot import it, 7.3 rule 4).
+CREATE_TICKET_ACTION = "tickets.create_ticket"
 
 # An authenticated user without any role sees only these entries.
 ROLELESS_KEYS: frozenset[str] = frozenset({"home"})
@@ -62,5 +70,5 @@ def visible_items(user: UserLike) -> list[NavItem]:
 
 
 def can_create_ticket(user: UserLike) -> bool:
-    """Whether the "Nuevo ticket" button is shown (every role except Consulta)."""
-    return is_active_superuser(user) or has_role(user, *NEW_TICKET_ROLES)
+    """Whether the "Nuevo ticket" button is shown: the ``tickets.create_ticket`` rule (TKT-01)."""
+    return can(user, CREATE_TICKET_ACTION)

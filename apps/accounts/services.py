@@ -27,7 +27,7 @@ from django_otp import login as otp_login
 from django_otp.plugins.otp_static.models import StaticDevice, StaticToken
 from django_otp.plugins.otp_totp.models import TOTPDevice
 
-from apps.accounts.models import User, UserManager
+from apps.accounts.models import Contact, User, UserManager
 from apps.accounts.rules import CREATE_USER, DEACTIVATE_USER, EDIT_USER, RESET_MFA
 from apps.accounts.selectors import find_user_by_email, is_pending_activation, is_reset_eligible
 from apps.accounts.tasks import send_activation_email, send_password_reset_email
@@ -643,3 +643,68 @@ def reset_mfa_by_command(email: str) -> User:
         detail={"source": "command", "devices_deleted": deleted},
     )
     return locked
+
+
+# --- Contacts: the requesters of tickets (TKT-01; spec 8.2) -----------------------------------
+DUPLICATE_CONTACT_MESSAGE = _("Ya existe un contacto con ese correo.")
+
+
+@transaction.atomic
+def create_contact(*, email: str, name: str, entity: Entity, by: User | None) -> Contact:
+    """TKT-01: register a requester from the new ticket screen.
+
+    The email is unique ignoring case; the entity must be active (the placeholder "Por
+    identificar" is allowed). The ``accounts_contact_email_ci_unique`` constraint remains
+    the last line against a concurrent creation.
+    """
+    email = UserManager.normalize_email(email)
+    name = name.strip()
+    if Contact.objects.filter(email__iexact=email).exists():
+        raise ValidationError({"email": DUPLICATE_CONTACT_MESSAGE}, code="duplicate")
+    if not entity.is_active:
+        raise ValidationError(
+            {"entity": _("La entidad «%(entity)s» está inactiva.") % {"entity": entity.name}},
+            code="entity_inactive",
+        )
+    return Contact.objects.create(
+        email=email, name=name, entity=entity, created_by=by, updated_by=by
+    )
+
+
+@transaction.atomic
+def get_or_create_own_contact(user: User) -> Contact:
+    """TKT-01: the Contact of a Solicitante, created on the fly when missing.
+
+    A contact with the user's email and no user is linked to them when it belongs to the
+    user's entity; one of another entity is not taken over (``BusinessRuleViolation``).
+    """
+    if user.role != Role.SOLICITANTE or user.entity_id is None:
+        raise BusinessRuleViolation(
+            gettext("Solo un Solicitante con entidad tiene un contacto propio."),
+            code="not_a_requester",
+        )
+    own = Contact.objects.filter(user=user).first()
+    if own is not None:
+        return own
+    existing = Contact.objects.select_for_update().filter(email__iexact=user.email).first()
+    if existing is None:
+        return Contact.objects.create(
+            email=user.email,
+            name=user.full_name,
+            entity_id=user.entity_id,
+            user=user,
+            created_by=user,
+            updated_by=user,
+        )
+    if existing.user_id is not None or existing.entity_id != user.entity_id:
+        raise BusinessRuleViolation(
+            gettext(
+                "Su correo está registrado como contacto de otra entidad o de otro usuario. "
+                "Comuníquese con la mesa de servicio."
+            ),
+            code="contact_conflict",
+        )
+    existing.user = user
+    existing.updated_by = user
+    existing.save(update_fields=["user", "updated_by", "updated_at"])
+    return existing
