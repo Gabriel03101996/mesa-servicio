@@ -10,15 +10,20 @@ from django.utils.translation import gettext as _
 from django_celery_beat.models import CrontabSchedule, PeriodicTask
 
 from apps.catalog.models import (
+    DEFAULT_NUMBER_DIGITS,
     BusinessCalendar,
     ClosureCode,
     ClosureUsage,
     Holiday,
     Impact,
+    ItilClass,
+    NumberingMode,
+    NumberingPolicy,
     Priority,
     PriorityMatrix,
     SLAPolicy,
     SLATarget,
+    TicketType,
     Urgency,
 )
 from apps.core.exceptions import BusinessRuleViolation
@@ -109,6 +114,13 @@ DEFAULT_CLOSURE_CODES: tuple[tuple[str, str, ClosureUsage], ...] = (
     ("NO_REPRODUCIBLE", "No reproducible", ClosureUsage.RESOLVE),
     ("DUPLICADO", "Duplicado", ClosureUsage.CANCEL),
     ("IMPROCEDENTE", "Improcedente", ClosureUsage.CANCEL),
+)
+
+# Spec 2.1: (name, prefix, ITIL class).
+DEFAULT_TICKET_TYPES: tuple[tuple[str, str, ItilClass], ...] = (
+    ("Incidente", "INC", ItilClass.INCIDENT),
+    ("Solicitud de servicio", "SS", ItilClass.SERVICE_REQUEST),
+    ("Solicitud de desarrollo", "SD", ItilClass.SERVICE_REQUEST),
 )
 
 HOLIDAY_TASK_NAME = "Cargar festivos del año siguiente"
@@ -208,6 +220,37 @@ def ensure_closure_codes() -> BootstrapResult:
             code=code, defaults={"name": name, "usage": usage}
         )
         _count(result, created)
+    return result
+
+
+@transaction.atomic
+def ensure_ticket_types() -> BootstrapResult:
+    """INC, SS and SD (spec 2.1). A type with the same prefix is left as it is."""
+    result = BootstrapResult()
+    for name, prefix, itil_class in DEFAULT_TICKET_TYPES:
+        if TicketType.objects.filter(prefix=prefix).exists():
+            result.existing += 1
+            continue
+        other = TicketType.objects.filter(name=name).first()
+        if other is not None:
+            result.notes.append(
+                _("Ya existe el tipo «%(name)s» con la sigla %(other)s; no se creó %(prefix)s.")
+                % {"name": name, "other": other.prefix, "prefix": prefix}
+            )
+            continue
+        TicketType.objects.create(name=name, prefix=prefix, itil_class=itil_class)
+        result.created += 1
+    return result
+
+
+@transaction.atomic
+def ensure_numbering_policy(year: int) -> BootstrapResult:
+    """Policy of ``year``, by type with 6 digits (spec 2.1); an existing one is kept."""
+    result = BootstrapResult()
+    _policy, created = NumberingPolicy.objects.get_or_create(
+        year=year, defaults={"mode": NumberingMode.BY_TYPE, "digits": DEFAULT_NUMBER_DIGITS}
+    )
+    _count(result, created)
     return result
 
 

@@ -17,7 +17,7 @@ from django.http import HttpRequest
 from django.utils.translation import gettext_lazy as _
 
 from .forms import UserChangeForm, UserCreationForm
-from .models import User
+from .models import Contact, User
 from .services import assign_role, create_user_with_role
 
 ROLE_FIELDS = ("new_role", "new_entity", "new_consult_entities")
@@ -79,3 +79,17 @@ class UserAdmin(BaseUserAdmin):
                 entity=data.get("new_entity"),
                 consult_entities=data.get("new_consult_entities"),
             )
+
+
+@admin.register(Contact)
+class ContactAdmin(admin.ModelAdmin):
+    """Ticket requesters (spec 8.2). Deactivated, never deleted."""
+
+    list_display = ("email", "name", "entity", "user", "is_active")
+    list_filter = ("is_active",)
+    search_fields = ("email", "name", "entity__name")
+    autocomplete_fields = ("user",)
+    list_select_related = ("entity", "user")
+
+    def has_delete_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False

@@ -22,12 +22,12 @@ from apps.catalog.models import (
     ClosureCode,
     ClosureScope,
     Impact,
+    ItilClass,
     Priority,
     PriorityMatrix,
     Service,
     SLAPolicy,
     SLATarget,
-    TicketType,
     Urgency,
 )
 from apps.catalog.tests.factories import (
@@ -38,6 +38,7 @@ from apps.catalog.tests.factories import (
     ServiceFactory,
     SLAPolicyFactory,
     SLATargetFactory,
+    TicketTypeFactory,
 )
 
 pytestmark = pytest.mark.django_db
@@ -58,7 +59,7 @@ def test_cfg01_choices_have_spanish_labels() -> None:
         "P3 Media",
         "P4 Baja",
     ]
-    assert [str(label) for label in TicketType.labels] == ["Incidente", "Solicitud de servicio"]
+    assert [str(label) for label in ItilClass.labels] == ["Incidente", "Solicitud de servicio"]
     assert ClosureScope.BOTH.label == "Ambos"
 
 
@@ -195,19 +196,15 @@ def test_cfg01_category_clean_explains_hierarchy_errors() -> None:
 
 
 def test_cfg01_category_defaults_are_optional_and_validated() -> None:
-    category = CategoryFactory.create(
-        default_ticket_type=TicketType.SERVICE_REQUEST, default_priority=Priority.P3
-    )
+    ticket_type = TicketTypeFactory.create(itil_class=ItilClass.SERVICE_REQUEST)
+    category = CategoryFactory.create(default_ticket_type=ticket_type, default_priority=Priority.P3)
     assert category.get_default_priority_display() == "P3 Media"
-    assert CategoryFactory.create().default_priority == ""
+    assert category.default_ticket_type == ticket_type
+    blank = CategoryFactory.create()
+    assert (blank.default_priority, blank.default_ticket_type) == ("", None)
     rejected_by_db(
         lambda: Category.objects.create(
             service=ServiceFactory.create(), name="X", default_priority="P9"
-        )
-    )
-    rejected_by_db(
-        lambda: Category.objects.create(
-            service=ServiceFactory.create(), name="X", default_ticket_type="z"
         )
     )
 

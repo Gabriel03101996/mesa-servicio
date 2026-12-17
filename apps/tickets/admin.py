@@ -1,0 +1,62 @@
+"""Read-only admin for tickets and their status history (TKT-06).
+
+Tickets change only through ``apps.tickets.workflow`` and the services (spec 7.3 rule 3),
+so the admin can neither add, edit nor delete them.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from django.contrib import admin
+from django.http import HttpRequest
+
+from apps.tickets.models import Ticket, TicketStatusChange
+
+
+class ReadOnlyMixin:
+    def has_add_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+
+class TicketStatusChangeInline(ReadOnlyMixin, admin.TabularInline):
+    model = TicketStatusChange
+    fields = ("changed_at", "from_status", "to_status", "changed_by", "reason")
+    readonly_fields = fields
+    ordering = ("changed_at", "id")
+    extra = 0
+
+
+@admin.register(Ticket)
+class TicketAdmin(ReadOnlyMixin, admin.ModelAdmin):
+    list_display = (
+        "number",
+        "subject",
+        "status",
+        "priority",
+        "entity",
+        "group",
+        "assignee",
+        "resolution_due",
+        "created_at",
+    )
+    list_filter = ("status", "priority", "ticket_type", "channel")
+    search_fields = ("number", "subject", "requester__email")
+    list_select_related = ("entity", "group", "assignee")
+    date_hierarchy = "created_at"
+    inlines = (TicketStatusChangeInline,)
+
+
+@admin.register(TicketStatusChange)
+class TicketStatusChangeAdmin(ReadOnlyMixin, admin.ModelAdmin):
+    list_display = ("ticket", "from_status", "to_status", "changed_by", "changed_at")
+    list_filter = ("to_status",)
+    search_fields = ("ticket__number",)
+    list_select_related = ("ticket", "changed_by")
+    date_hierarchy = "changed_at"

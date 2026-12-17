@@ -1,4 +1,4 @@
-"""Report whether the ITIL configuration is complete (CFG-01; spec 2.3, 2.4).
+"""Report whether the ITIL configuration is complete (CFG-01, TKT-01; spec 2.1, 2.3, 2.4).
 
 Exit code 0 when complete, 1 when there are problems, so deploy scripts can use it.
 """
@@ -13,7 +13,10 @@ from apps.catalog import selectors
 
 
 class Command(BaseCommand):
-    help = "Revisa la configuración ITIL (matriz de prioridad, políticas y metas de SLA)."
+    help = (
+        "Revisa la configuración ITIL (tipos de ticket, matriz de prioridad, políticas y "
+        "metas de SLA)."
+    )
 
     def handle(self, *args: Any, **options: Any) -> None:
         problems = selectors.validate_itil_configuration()

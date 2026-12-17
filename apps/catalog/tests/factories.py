@@ -8,11 +8,14 @@ from apps.catalog.models import (
     BusinessCalendar,
     Category,
     ClosureCode,
+    ItilClass,
+    NumberingPolicy,
     Priority,
     PriorityMatrix,
     Service,
     SLAPolicy,
     SLATarget,
+    TicketType,
 )
 
 
@@ -71,3 +74,28 @@ class ClosureCodeFactory(factory.django.DjangoModelFactory[ClosureCode]):
 
     code = factory.Sequence(lambda n: f"COD-{n}")
     name = factory.Sequence(lambda n: f"Código {n}")
+
+
+def _letter_prefix(n: int) -> str:
+    """Letters-only prefix (spec 2.1): QAAA, QAAB, ... never INC, SS or SD."""
+    letters = ""
+    for _ in range(3):
+        n, digit = divmod(n, 26)
+        letters = chr(65 + digit) + letters
+    return f"Q{letters}"
+
+
+class TicketTypeFactory(factory.django.DjangoModelFactory[TicketType]):
+    class Meta:
+        model = TicketType
+
+    name = factory.Sequence(lambda n: f"Tipo {n}")
+    prefix = factory.Sequence(_letter_prefix)
+    itil_class = ItilClass.INCIDENT
+
+
+class NumberingPolicyFactory(factory.django.DjangoModelFactory[NumberingPolicy]):
+    class Meta:
+        model = NumberingPolicy
+
+    year = factory.Sequence(lambda n: 2030 + n)

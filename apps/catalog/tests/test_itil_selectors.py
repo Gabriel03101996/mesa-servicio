@@ -56,7 +56,9 @@ class Itil:
 
 @pytest.fixture
 def itil() -> Itil:
-    """Complete configuration: matrix of 2.3 and a default policy with the targets of 2.4."""
+    """Complete configuration: ticket types of 2.1, matrix of 2.3 and a default policy with
+    the targets of 2.4."""
+    services.ensure_ticket_types()
     business, always = services.ensure_default_calendars()
     services.load_colombian_holidays(business, 2026)
     for impact, urgency, priority in MATRIX_2_3:
@@ -221,9 +223,13 @@ def test_cfg01_complete_configuration_has_no_problems(itil: Itil) -> None:
 
 def test_cfg01_empty_configuration_lists_matrix_and_policy() -> None:
     problems = selectors.validate_itil_configuration()
-    assert len(problems) == 10
+    assert len(problems) == 12
     assert problems[0] == "Falta en la matriz de prioridad: impacto Alto y urgencia Alta."
-    assert problems[-1] == "No hay una política de SLA por defecto activa."
+    assert problems[9] == "No hay una política de SLA por defecto activa."
+    assert problems[10:] == [  # TKT-01
+        "No hay tipos de ticket activos de la clase «Incidente».",
+        "No hay tipos de ticket activos de la clase «Solicitud de servicio».",
+    ]
 
 
 def test_cfg01_incomplete_matrix_is_reported(itil: Itil) -> None:

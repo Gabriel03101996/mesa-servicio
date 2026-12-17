@@ -50,7 +50,11 @@ _ITIL_MODELS = (
     "catalog.closurecode",
     "catalog.businesscalendar",
     "catalog.holiday",
+    "catalog.tickettype",
+    "catalog.numberingpolicy",
 )
+# Read-only in the admin: tickets change only through apps.tickets.workflow (spec 7.3-3).
+_TICKET_MODELS = ("tickets.ticket", "tickets.ticketstatuschange")
 _FULL = ("add", "change", "view")
 _READ_EDIT = ("change", "view")
 _READ = ("view",)
@@ -59,6 +63,7 @@ ROLE_MODEL_PERMISSIONS: dict[Role, dict[str, tuple[str, ...]]] = {
     Role.ADMINISTRADOR: {
         "accounts.user": _FULL,  # USR: C L E D (D = deactivate, a change)
         **dict.fromkeys(_ITIL_MODELS, _FULL),  # Configuración ITIL: C L E D
+        **dict.fromkeys(_TICKET_MODELS, _READ),
         "core.auditevent": _READ,  # Bitácora: L X (insert-only)
         "auth.group": _READ,  # roles are fixed; assigned from the user form
         "django_celery_beat.periodictask": _READ,
@@ -67,6 +72,7 @@ ROLE_MODEL_PERMISSIONS: dict[Role, dict[str, tuple[str, ...]]] = {
     Role.COORDINADOR: {
         "accounts.user": _READ,  # USR: L
         **dict.fromkeys(_ITIL_MODELS, _READ_EDIT),  # Configuración ITIL: L E
+        **dict.fromkeys(_TICKET_MODELS, _READ),
         "core.auditevent": _READ,  # Bitácora: L
     },
     Role.AGENTE: {},  # no admin access

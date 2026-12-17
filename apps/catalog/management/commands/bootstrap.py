@@ -1,4 +1,4 @@
-"""Initial load of a new installation (CFG-02; spec 3, 2.3, 2.4, 10.2, 14.3).
+"""Initial load of a new installation (CFG-02, TKT-01; spec 3, 2.1, 2.3, 2.4, 10.2, 14.3).
 
 Idempotent and conservative: creates only what is missing and never updates or reactivates
 existing rows (role groups only receive the table permissions they lack). Everything runs
@@ -25,7 +25,8 @@ from apps.core.services import BootstrapResult, ensure_role_groups
 class Command(BaseCommand):
     help = (
         "Carga inicial: roles y permisos, calendarios y festivos, matriz de prioridad, "
-        "política de SLA, códigos de cierre, tarea de festivos y entidad por identificar. "
+        "política de SLA, códigos de cierre, tipos de ticket, política de numeración, "
+        "tarea de festivos y entidad por identificar. "
         "Solo crea lo que falta."
     )
 
@@ -59,6 +60,8 @@ class Command(BaseCommand):
             self._report("Políticas de SLA", policies)
             self._report("Metas de SLA", targets)
             self._report("Códigos de cierre", services.ensure_closure_codes())
+            self._report("Tipos de ticket", services.ensure_ticket_types())
+            self._report(f"Política de numeración {year}", services.ensure_numbering_policy(year))
             self._report("Tareas periódicas", services.ensure_holiday_task())
             # Steps of higher-layer apps (spec 7.3 rule 4: catalog does not import them).
             for label, step in get_bootstrap_steps():

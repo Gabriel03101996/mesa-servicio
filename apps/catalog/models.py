@@ -7,6 +7,7 @@ import re
 from typing import Any, ClassVar
 
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models
 from django.db.models import F, Q
 from django.utils.translation import gettext_lazy as _
@@ -16,6 +17,9 @@ from apps.core.models import BaseModel
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+PREFIX_RE = r"^[A-Z]{2,5}$"
+MIN_NUMBER_DIGITS = 3
+DEFAULT_NUMBER_DIGITS = 6
 
 
 def _parse_time(value: Any, day: str) -> str:
@@ -149,9 +153,18 @@ class Priority(models.TextChoices):
     P4 = "P4", _("P4 Baja")
 
 
-class TicketType(models.TextChoices):
+class ItilClass(models.TextChoices):
+    """ITIL class of a ticket type: decides the flow of spec 2.1."""
+
     INCIDENT = "incident", _("Incidente")
     SERVICE_REQUEST = "service_request", _("Solicitud de servicio")
+
+
+class NumberingMode(models.TextChoices):
+    """How ticket numbers are counted within a year (spec 2.1)."""
+
+    BY_TYPE = "by_type", _("Por tipo")
+    GENERAL = "general", _("General")
 
 
 class ClosureScope(models.TextChoices):
@@ -189,6 +202,91 @@ class Service(BaseModel):
         return self.name
 
 
+class TicketType(BaseModel):
+    """Configurable ticket type with its ITIL class and number prefix (spec 2.1)."""
+
+    name = models.CharField(_("nombre"), max_length=100)
+    itil_class = models.CharField(_("clase ITIL"), max_length=20, choices=ItilClass.choices)
+    prefix = models.CharField(
+        _("sigla"),
+        max_length=5,
+        validators=[
+            RegexValidator(
+                PREFIX_RE,
+                message=_("La sigla debe tener de 2 a 5 letras mayúsculas sin tildes (A-Z)."),
+                code="invalid_prefix",
+            )
+        ],
+        help_text=_("De 2 a 5 letras mayúsculas; encabeza el número del ticket (INC-2027-000001)."),
+    )
+    is_active = models.BooleanField(_("activo"), default=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        verbose_name = _("tipo de ticket")
+        verbose_name_plural = _("tipos de ticket")
+        ordering = ("name",)
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=["name"], name="catalog_tickettype_name_uniq"),
+            models.UniqueConstraint(fields=["prefix"], name="catalog_tickettype_prefix_uniq"),
+            models.CheckConstraint(
+                condition=Q(itil_class__in=ItilClass.values),
+                name="catalog_tickettype_itil_class_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(prefix__regex=PREFIX_RE),
+                name="catalog_tickettype_prefix_format",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.prefix} · {self.name}"
+
+
+class NumberingPolicy(BaseModel):
+    """How the tickets of one year are numbered (spec 2.1).
+
+    It cannot change once the year has tickets (``selectors.policy_is_locked``).
+    """
+
+    year = models.PositiveSmallIntegerField(_("vigencia"))
+    mode = models.CharField(
+        _("modo"), max_length=10, choices=NumberingMode.choices, default=NumberingMode.BY_TYPE
+    )
+    digits = models.PositiveSmallIntegerField(
+        _("dígitos"),
+        default=DEFAULT_NUMBER_DIGITS,
+        validators=[MinValueValidator(MIN_NUMBER_DIGITS)],
+        help_text=_("Ceros a la izquierda del consecutivo; mínimo 3."),
+    )
+    is_active = models.BooleanField(_("activa"), default=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        verbose_name = _("política de numeración")
+        verbose_name_plural = _("políticas de numeración")
+        ordering = ("-year",)
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=["year"], name="catalog_numberingpolicy_year_uniq"),
+            models.CheckConstraint(
+                condition=Q(mode__in=NumberingMode.values),
+                name="catalog_numberingpolicy_mode_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(digits__gte=MIN_NUMBER_DIGITS),
+                name="catalog_numberingpolicy_digits_min",
+            ),
+            models.CheckConstraint(
+                condition=Q(year__gte=2000), name="catalog_numberingpolicy_year_min"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.year} · {self.get_mode_display()} · {self.digits}"
+
+
 class Category(BaseModel):
     """Category (level 1, no parent) or subcategory (level 2) of a service (spec 2.2).
 
@@ -212,8 +310,13 @@ class Category(BaseModel):
     )
     name = models.CharField(_("nombre"), max_length=150)
     level = models.PositiveSmallIntegerField(_("nivel"), default=LEVEL_CATEGORY, editable=False)
-    default_ticket_type = models.CharField(
-        _("tipo de ticket sugerido"), max_length=20, choices=TicketType.choices, blank=True
+    default_ticket_type = models.ForeignKey(
+        TicketType,
+        verbose_name=_("tipo de ticket sugerido"),
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="default_for_categories",
     )
     default_priority = models.CharField(
         _("prioridad por defecto"), max_length=2, choices=Priority.choices, blank=True
@@ -241,10 +344,6 @@ class Category(BaseModel):
             models.CheckConstraint(
                 condition=Q(parent__isnull=True) | ~Q(parent=F("id")),
                 name="catalog_category_not_own_parent",
-            ),
-            models.CheckConstraint(
-                condition=Q(default_ticket_type="") | Q(default_ticket_type__in=TicketType.values),
-                name="catalog_category_default_ticket_type_valid",
             ),
             models.CheckConstraint(
                 condition=Q(default_priority="") | Q(default_priority__in=Priority.values),

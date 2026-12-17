@@ -21,10 +21,14 @@ from apps.catalog.models import (
     ClosureUsage,
     Holiday,
     Impact,
+    ItilClass,
+    NumberingMode,
+    NumberingPolicy,
     Priority,
     PriorityMatrix,
     SLAPolicy,
     SLATarget,
+    TicketType,
     Urgency,
 )
 from apps.core.permissions import ROLE_MODEL_PERMISSIONS, Role
@@ -42,6 +46,8 @@ ITIL = [
     "closurecode",
     "businesscalendar",
     "holiday",
+    "tickettype",
+    "numberingpolicy",
 ]
 COUNTED = (
     Group,
@@ -51,6 +57,8 @@ COUNTED = (
     SLAPolicy,
     SLATarget,
     ClosureCode,
+    TicketType,
+    NumberingPolicy,
     PeriodicTask,
     CrontabSchedule,
 )
@@ -63,6 +71,8 @@ SECTIONS = {
     "Políticas de SLA",
     "Metas de SLA",
     "Códigos de cierre",
+    "Tipos de ticket",  # TKT-01
+    "Política de numeración 2026",  # TKT-01
     "Tareas periódicas",
     "Entidad por identificar",  # CON-01, registered through apps.core.bootstrap
 }
@@ -122,6 +132,8 @@ def test_cfg02_empty_database_ends_complete() -> None:
         "SLAPolicy": 1,
         "SLATarget": 4,
         "ClosureCode": 6,
+        "TicketType": 3,
+        "NumberingPolicy": 1,
         "PeriodicTask": 1,
         "CrontabSchedule": 1,
     }
@@ -163,6 +175,15 @@ def test_cfg02_loaded_values_follow_the_spec() -> None:
         "IMPROCEDENTE": ClosureUsage.CANCEL,
     }
 
+    types = {t.prefix: (t.name, t.itil_class, t.is_active) for t in TicketType.objects.all()}
+    assert types == {
+        "INC": ("Incidente", ItilClass.INCIDENT, True),
+        "SS": ("Solicitud de servicio", ItilClass.SERVICE_REQUEST, True),
+        "SD": ("Solicitud de desarrollo", ItilClass.SERVICE_REQUEST, True),
+    }
+    numbering = NumberingPolicy.objects.get()
+    assert (numbering.year, numbering.mode, numbering.digits) == (2026, NumberingMode.BY_TYPE, 6)
+
     task = PeriodicTask.objects.select_related("crontab").get()
     assert (task.name, task.task, task.enabled) == (
         "Cargar festivos del año siguiente",
@@ -182,7 +203,7 @@ def test_cfg02_loaded_values_follow_the_spec() -> None:
 
 # --- Idempotence -----------------------------------------------------------------------------
 def test_cfg02_second_run_creates_nothing() -> None:
-    """CFG-02: a second run creates nothing in any section of the report."""
+    """CFG-02, TKT-01: a second run creates nothing in any section of the report."""
     run()
     before = totals()
     out, err = run()
@@ -281,7 +302,8 @@ def test_cfg02_permissions_of_each_role() -> None:
     run()
     full = {f"catalog.{action}_{model}" for model in ITIL for action in ("add", "change", "view")}
     read_edit = {f"catalog.{action}_{model}" for model in ITIL for action in ("change", "view")}
-    assert codes(Role.ADMINISTRADOR) == full | {
+    tickets_read = {"tickets.view_ticket", "tickets.view_ticketstatuschange"}  # T41
+    assert codes(Role.ADMINISTRADOR) == full | tickets_read | {
         "accounts.add_user",
         "accounts.change_user",
         "accounts.view_user",
@@ -290,7 +312,10 @@ def test_cfg02_permissions_of_each_role() -> None:
         "django_celery_beat.view_periodictask",
         "django_celery_beat.view_crontabschedule",
     }
-    assert codes(Role.COORDINADOR) == read_edit | {"accounts.view_user", "core.view_auditevent"}
+    assert codes(Role.COORDINADOR) == read_edit | tickets_read | {
+        "accounts.view_user",
+        "core.view_auditevent",
+    }
     for role in (Role.AGENTE, Role.SOLICITANTE, Role.CONSULTA):
         assert codes(role) == set(), role
     everything = set().union(*(codes(role) for role in Role))

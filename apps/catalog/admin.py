@@ -14,11 +14,14 @@ from apps.catalog.models import (
     Category,
     ClosureCode,
     Holiday,
+    NumberingPolicy,
     PriorityMatrix,
     Service,
     SLAPolicy,
     SLATarget,
+    TicketType,
 )
+from apps.catalog.selectors import policy_is_locked
 
 
 class AuthorshipMixin:
@@ -86,11 +89,19 @@ class ServiceAdmin(NoDeleteMixin, AuthorshipMixin, SimpleHistoryAdmin):
 
 @admin.register(Category)
 class CategoryAdmin(NoDeleteMixin, AuthorshipMixin, SimpleHistoryAdmin):
-    list_display = ("name", "service", "parent", "level", "default_priority", "is_active")
+    list_display = (
+        "name",
+        "service",
+        "parent",
+        "level",
+        "default_ticket_type",
+        "default_priority",
+        "is_active",
+    )
     list_filter = ("service", "level", "is_active")
     search_fields = ("name", "parent__name", "service__name")
     readonly_fields = ("level",)
-    list_select_related = ("service", "parent__service")
+    list_select_related = ("service", "parent__service", "default_ticket_type")
 
     def formfield_for_foreignkey(
         self, db_field: ForeignKey[Any, Any], request: HttpRequest, **kwargs: Any
@@ -147,3 +158,44 @@ class ClosureCodeAdmin(NoDeleteMixin, AuthorshipMixin, SimpleHistoryAdmin):
     list_display = ("code", "name", "usage", "applies_to", "is_active")
     list_filter = ("usage", "applies_to", "is_active")
     search_fields = ("code", "name")
+
+
+# --- Ticket types and numbering (TKT-01; spec 2.1) -----------------------------------------
+@admin.register(TicketType)
+class TicketTypeAdmin(NoDeleteMixin, AuthorshipMixin, SimpleHistoryAdmin):
+    list_display = ("prefix", "name", "itil_class", "is_active")
+    list_filter = ("itil_class", "is_active")
+    search_fields = ("name", "prefix")
+
+
+class NumberingPolicyAdminForm(forms.ModelForm):
+    class Meta:
+        model = NumberingPolicy
+        fields = ("year", "mode", "digits", "is_active")
+
+    def clean_year(self) -> int:
+        """A policy cannot be created for, or moved to, a year that already has tickets."""
+        year: int = self.cleaned_data["year"]
+        if year != self.instance.year and policy_is_locked(year):
+            raise forms.ValidationError(
+                _("La vigencia %(year)s ya tiene tickets: su numeración no se puede cambiar."),
+                code="numbering_policy_locked",
+                params={"year": year},
+            )
+        return year
+
+
+@admin.register(NumberingPolicy)
+class NumberingPolicyAdmin(NoDeleteMixin, AuthorshipMixin, SimpleHistoryAdmin):
+    """A locked policy (its year has tickets) is shown read-only; its history stays visible."""
+
+    form = NumberingPolicyAdminForm
+    list_display = ("year", "mode", "digits", "is_active")
+    list_filter = ("mode", "is_active")
+
+    def get_readonly_fields(
+        self, request: HttpRequest, obj: NumberingPolicy | None = None
+    ) -> tuple[str, ...]:
+        if obj is not None and policy_is_locked(obj.year):
+            return ("year", "mode", "digits", "is_active")
+        return ()

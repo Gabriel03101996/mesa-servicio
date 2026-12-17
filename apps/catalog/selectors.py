@@ -1,24 +1,31 @@
-"""Catalog read queries: business schedules, priority and SLA (spec 2.3, 2.4, 10.3)."""
+"""Catalog read queries: schedules, priority, SLA and ticket numbering (spec 2.1-2.4, 10.3)."""
 
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import dataclass
 from typing import NoReturn
 
+from django.apps import apps as django_apps
 from django.db.models import TextChoices
 from django.utils.translation import gettext as _
 
 from apps.catalog.models import (
+    DEFAULT_NUMBER_DIGITS,
     WEEKDAYS,
     BusinessCalendar,
     Impact,
+    ItilClass,
+    NumberingMode,
+    NumberingPolicy,
     Priority,
     PriorityMatrix,
     SLAPolicy,
     SLATarget,
+    TicketType,
     Urgency,
 )
-from apps.core.business_time import WorkSchedule, add_business_minutes
+from apps.core.business_time import BOGOTA, WorkSchedule, add_business_minutes
 from apps.core.exceptions import BusinessRuleViolation
 
 CALENDAR_INACTIVE = "inactive"
@@ -175,6 +182,16 @@ def validate_itil_configuration() -> list[str]:
             if priority.value not in covered
         )
 
+    active_classes = set(
+        TicketType.objects.filter(is_active=True).values_list("itil_class", flat=True)
+    )
+    problems.extend(
+        _("No hay tipos de ticket activos de la clase «%(itil_class)s».")
+        % {"itil_class": itil_class.label}
+        for itil_class in ItilClass
+        if itil_class.value not in active_classes
+    )
+
     targets = (
         SLATarget.objects.filter(is_active=True, policy__is_active=True)
         .select_related("policy", "calendar")
@@ -196,3 +213,57 @@ def validate_itil_configuration() -> list[str]:
                 % _target_params(target)
             )
     return problems
+
+
+# --- Ticket numbering (TKT-01; spec 2.1) ---------------------------------------------------
+@dataclass(frozen=True)
+class EffectiveNumberingPolicy:
+    """Numbering that applies to a year; ``source_year`` is None for the built-in default."""
+
+    mode: NumberingMode
+    digits: int
+    source_year: int | None
+
+
+def policy_is_locked(year: int) -> bool:
+    """Whether the numbering policy of ``year`` can no longer change (spec 2.1).
+
+    A policy is locked once the year has tickets: tickets created between 1 January of
+    ``year`` and 1 January of the next year, both at 00:00 in America/Bogota, the same
+    year that numbers them. The model is looked up by name so that catalog does not import
+    apps.tickets (spec 7.3 rule 4).
+    """
+    ticket_model = django_apps.get_model("tickets", "Ticket")
+    start = dt.datetime(year, 1, 1, tzinfo=BOGOTA)
+    end = dt.datetime(year + 1, 1, 1, tzinfo=BOGOTA)
+    return bool(ticket_model.objects.filter(created_at__gte=start, created_at__lt=end).exists())
+
+
+def get_numbering_policy(year: int) -> EffectiveNumberingPolicy:
+    """Active policy of ``year``, else the nearest earlier one, else by type with 6 digits.
+
+    One query. Inactive policies are ignored, so they are not inherited either.
+    """
+    policy = (
+        NumberingPolicy.objects.filter(year__lte=year, is_active=True).order_by("-year").first()
+    )
+    if policy is None:
+        return EffectiveNumberingPolicy(
+            mode=NumberingMode.BY_TYPE, digits=DEFAULT_NUMBER_DIGITS, source_year=None
+        )
+    return EffectiveNumberingPolicy(
+        mode=NumberingMode(policy.mode), digits=policy.digits, source_year=policy.year
+    )
+
+
+def format_ticket_number(prefix: str, year: int, n: int, digits: int) -> str:
+    """``PREFIX-YYYY-000N``; a sequence longer than ``digits`` is written in full.
+
+    >>> format_ticket_number("SD", 2027, 10000, 4)
+    'SD-2027-10000'
+    """
+    if n < 1:
+        raise ValueError(f"Ticket sequence must be positive, got {n}")
+    if digits < 1:
+        raise ValueError(f"Digits must be positive, got {digits}")
+    return f"{prefix}-{year}-{n:0{digits}d}"
