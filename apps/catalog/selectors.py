@@ -33,7 +33,8 @@ CALENDAR_WITHOUT_HOURS = "without_hours"
 
 
 def get_schedule(calendar: BusinessCalendar) -> WorkSchedule:
-    """Build the pure ``WorkSchedule`` of a calendar; holidays load in one query."""
+    """Build the pure ``WorkSchedule`` of a calendar; holidays load in one query, or none
+    when they were prefetched (``prefetch_related("calendar__holidays")``)."""
     slots = tuple(
         tuple(
             sorted(
@@ -43,7 +44,7 @@ def get_schedule(calendar: BusinessCalendar) -> WorkSchedule:
         )
         for day in WEEKDAYS
     )
-    holidays = frozenset(calendar.holidays.values_list("date", flat=True))
+    holidays = frozenset(holiday.date for holiday in calendar.holidays.all())
     return WorkSchedule(slots=slots, holidays=holidays, is_24x7=calendar.is_24x7)
 
 
@@ -145,6 +146,23 @@ def _raise_missing_target(priority: str, policy: SLAPolicy | None) -> NoReturn:
     )
 
 
+def default_sla_targets() -> dict[str, SLATarget]:
+    """Active targets of the active default policy by priority, with their calendars and
+    holidays: two queries whatever the number of tickets (RNF-02, ticket lists).
+
+    A target whose calendar cannot measure time is left out: ``get_sla_target`` then
+    raises the error that names the problem.
+    """
+    targets = (
+        SLATarget.objects.select_related("policy", "calendar")
+        .prefetch_related("calendar__holidays")
+        .filter(is_active=True, policy__is_active=True, policy__is_default=True)
+    )
+    return {
+        target.priority: target for target in targets if _calendar_problem(target.calendar) is None
+    }
+
+
 def compute_sla_deadlines(
     start: dt.datetime, priority: str, policy: SLAPolicy | None = None
 ) -> tuple[dt.datetime, dt.datetime]:
@@ -154,6 +172,36 @@ def compute_sla_deadlines(
     return (
         add_business_minutes(start, target.response_minutes, schedule),
         add_business_minutes(start, target.resolution_minutes, schedule),
+    )
+
+
+WARNING_PERCENT = 75  # spec 2.4: the agent is warned at 75 % of the target
+
+
+def warn_minutes(total: int) -> int:
+    """Business minutes after which a target of ``total`` minutes enters its warning.
+
+    Rounded up, so the warning starts exactly when 25 % or less of the target is left
+    (TKT-07): ceil(0.75 x 30) = 23 leaves 7 <= 7.5; one minute earlier 8 > 7.5.
+    """
+    return -(-total * WARNING_PERCENT // 100)
+
+
+def compute_sla_warnings(
+    start: dt.datetime, priority: str, paused_minutes: int = 0, policy: SLAPolicy | None = None
+) -> tuple[dt.datetime, dt.datetime]:
+    """``(response_warn_at, resolution_warn_at)``: 75 % of each target (spec 2.4). Two queries.
+
+    Measured from ``start`` (the creation instant) like the deadlines (spec 10.3 rule 4);
+    the paused time moves only the resolution warning, as the response clock never pauses.
+    """
+    target = get_sla_target(priority, policy)
+    schedule = get_schedule(target.calendar)
+    return (
+        add_business_minutes(start, warn_minutes(target.response_minutes), schedule),
+        add_business_minutes(
+            start, warn_minutes(target.resolution_minutes) + paused_minutes, schedule
+        ),
     )
 
 

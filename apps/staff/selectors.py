@@ -6,7 +6,9 @@ import datetime as dt
 import re
 from dataclasses import dataclass
 
-from django.db.models import Exists, OuterRef, Prefetch, Q, QuerySet, Subquery
+from django.apps import apps as django_apps
+from django.db.models import Count, Exists, IntegerField, OuterRef, Prefetch, Q, QuerySet, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.accounts.models import User
@@ -125,7 +127,7 @@ def list_staff(
     ``document_deferred`` says the text was left unsearched. The query count does not grow
     with the rows (RNF-02).
     """
-    members = with_absent_until(staff_with_relations())
+    members = with_open_ticket_count(with_absent_until(staff_with_relations()))
     search = search.strip()
     document_tail = ""
     document_deferred = False
@@ -216,3 +218,28 @@ def upcoming_absences(
     return Absence.objects.filter(
         staff_member=member, is_cancelled=False, end_date__gte=day
     ).order_by("start_date", "pk")
+
+
+# --- Current load (PER-03) ------------------------------------------------------------------
+
+
+def with_open_ticket_count(members: QuerySet[StaffMember]) -> QuerySet[StaffMember]:
+    """Annotate ``open_tickets``: open tickets assigned to the member's user (0 without one).
+
+    A correlated subquery, so the directory's query count does not grow (RNF-02). The
+    ticket model and its open states are looked up by name: staff may not import tickets
+    (spec 7.3 rule 4). Open tasks arrive with TAR.
+    """
+    ticket_model = django_apps.get_model("tickets", "Ticket")
+    open_count = (
+        ticket_model.objects.filter(
+            assignee_id=OuterRef("user_id"), status__in=ticket_model.OPEN_STATUSES
+        )
+        .order_by()
+        .values("assignee_id")
+        .annotate(total=Count("pk"))
+        .values("total")
+    )
+    return members.annotate(
+        open_tickets=Coalesce(Subquery(open_count, output_field=IntegerField()), 0)
+    )

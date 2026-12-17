@@ -5,6 +5,11 @@ from apps.tickets import views
 app_name = "tickets"
 
 urlpatterns: list[URLPattern] = [
+    path("", views.ticket_list, name="list"),  # TKT-08
+    path("filtros/", views.saved_filter_create, name="saved_filter_create"),  # TKT-08
+    path(
+        "filtros/<int:pk>/eliminar/", views.saved_filter_delete, name="saved_filter_delete"
+    ),  # TKT-08
     path("nuevo/", views.ticket_create, name="create"),  # TKT-01
     path("nuevo/contactos/", views.contact_search, name="contact_search"),  # TKT-01
     path("nuevo/categorias/", views.category_options, name="category_options"),  # TKT-01

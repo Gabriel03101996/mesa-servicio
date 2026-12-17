@@ -2,7 +2,7 @@
 {% load i18n %}
 {% block title %}{{ member.full_name }} · {% trans "Personal" %} · {{ block.super }}{% endblock %}
 {% block content %}
-{# PER-03: read-only staff record; the current load (open tickets and tasks) arrives with T43. #}
+{# PER-03: read-only staff record with the current load (open tickets; tasks arrive with TAR). #}
 <nav aria-label="{% trans 'Ruta de navegación' %}" class="mb-2">
   <a href="{% url 'staff:member_list' %}"><i class="bi bi-arrow-left" aria-hidden="true"></i> {% trans "Volver al directorio" %}</a>
 </nav>
@@ -21,6 +21,8 @@
     <dl class="row mb-0">
       <dt class="col-sm-4">{% trans "Estado" %}</dt>
       <dd class="col-sm-8">{% include "staff/_status_badge.html" with member=member only %} {% include "staff/_absent_badge.html" with member=member only %}</dd>
+      <dt class="col-sm-4">{% trans "Carga actual" %}</dt>
+      <dd class="col-sm-8" data-open-tickets>{% blocktrans count counter=member.open_tickets %}{{ counter }} ticket abierto{% plural %}{{ counter }} tickets abiertos{% endblocktrans %}</dd>
       <dt class="col-sm-4">{% trans "Cargo" %}</dt>
       <dd class="col-sm-8">{{ member.position }}</dd>
       <dt class="col-sm-4">{% trans "Nivel" %}</dt>

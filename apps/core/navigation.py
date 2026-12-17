@@ -40,7 +40,7 @@ class NavItem:
 # Spec 6.2: eight entries in this order.
 MENU: tuple[NavItem, ...] = (
     NavItem("home", _("Inicio"), "home", (ADMIN, COORD, AGENT, VIEWER)),
-    NavItem("tickets", _("Tickets"), None, (ADMIN, COORD, AGENT, REQUESTER, VIEWER)),
+    NavItem("tickets", _("Tickets"), "tickets:list", (ADMIN, COORD, AGENT, REQUESTER, VIEWER)),
     NavItem("tasks", _("Tareas"), None, (ADMIN, COORD, AGENT, VIEWER)),
     NavItem("agenda", _("Agenda"), None, (ADMIN, COORD, AGENT, VIEWER)),
     NavItem("contracts", _("Contratos"), None, (ADMIN, COORD, AGENT, VIEWER)),

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Tickets" %} · {{ block.super }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <h1 class="sd-page-title mb-0">{% trans "Tickets" %}</h1>
+  {% if can_create %}{# Spec 6.3: the main action of the list is Nuevo ticket. #}
+    {% url 'tickets:create' as create_url %}
+    {% trans "Nuevo ticket" as create_label %}
+    {% include "components/button.html" with label=create_label href=create_url icon="plus-lg" only %}
+  {% endif %}
+</div>
+
+{# TKT-08: the work views. Tabs are plain links (full page): they keep the filters and drop the page. #}
+<nav aria-label="{% trans 'Vistas de trabajo' %}" class="mb-3">
+  <ul class="nav nav-tabs">
+    {% for tab in tabs %}
+    <li class="nav-item"><a class="nav-link{% if tab.view == current_view %} active{% endif %}" href="{{ tab.url }}" data-view-tab="{{ tab.view }}"{% if tab.view == current_view %} aria-current="page"{% endif %}>{{ tab.label }}</a></li>
+    {% endfor %}
+  </ul>
+</nav>
+
+{# TKT-08, spec 6.3: filters in one row; they travel in the URL. Without JavaScript the form reloads the page; with htmx only the table is replaced. #}
+<form method="get" action="{% url 'tickets:list' %}" class="mb-3" role="search"
+      aria-label="{% trans 'Filtrar tickets' %}"
+      hx-get="{% url 'tickets:list' %}" hx-target="#tabla-tickets" hx-swap="outerHTML" hx-push-url="true"
+      hx-trigger="submit, input changed delay:400ms from:#id_q, change from:select">
+  <input type="hidden" name="view" value="{{ current_view }}">
+  <div class="row g-2 align-items-end">
+  {% for field in form %}
+    <div class="{% if field.name == 'q' %}col-12 col-lg-3{% else %}col-6 col-md{% endif %}">
+      <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+      {{ field }}
+    </div>
+  {% endfor %}
+    <div class="col-12 col-md-auto">
+      {% trans "Filtrar" as filter_label %}
+      {% include "components/button.html" with label=filter_label icon="funnel" variant="secondary" only %}
+    </div>
+  </div>
+</form>
+
+{% if can_save_filters %}
+{# TKT-08: own saved filters: apply (link), delete (POST) and save the current ones. #}
+<div class="d-flex flex-wrap align-items-start gap-2 mb-3" data-saved-filters>
+  <div class="dropdown">
+    <button type="button" class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+      <i class="bi bi-bookmark" aria-hidden="true"></i> {% trans "Filtros guardados" %}
+    </button>
+    <ul class="dropdown-menu">
+      {% for saved, url in saved_filters %}
+      <li class="d-flex align-items-center" data-saved-filter>
+        <a class="dropdown-item" href="{{ url }}">{{ saved.name }}</a>
+        <form method="post" action="{% url 'tickets:saved_filter_delete' saved.pk %}" class="pe-2">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm btn-link text-danger">
+            <i class="bi bi-trash" aria-hidden="true"></i><span class="visually-hidden">{% blocktrans with name=saved.name %}Eliminar el filtro {{ name }}{% endblocktrans %}</span>
+          </button>
+        </form>
+      </li>
+      {% empty %}
+      <li><span class="dropdown-item-text text-body-secondary">{% trans "Aún no ha guardado filtros. Elija filtros y guárdelos con un nombre." %}</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+  <form method="post" action="{% url 'tickets:saved_filter_create' %}" class="d-flex gap-2 align-items-center">
+    {% csrf_token %}
+    {% for key, value in current_params.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    <label class="visually-hidden" for="{{ save_form.name.id_for_label }}">{{ save_form.name.label }}</label>
+    <input type="text" name="name" id="{{ save_form.name.id_for_label }}" class="form-control" maxlength="60" required
+           placeholder="{% trans 'Nombre del filtro' %}" autocomplete="off">
+    {% trans "Guardar filtros" as save_label %}
+    {% include "components/button.html" with label=save_label icon="bookmark-plus" variant="secondary" only %}
+  </form>
+</div>
+{% endif %}
+
+{% include "tickets/_ticket_table.html" %}
+{% endblock %}

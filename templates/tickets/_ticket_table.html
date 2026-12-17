@@ -1,0 +1,88 @@
+{% load i18n %}{# TKT-08, TKT-07: ticket table; returned alone to htmx requests (tickets.views.ticket_list). #}
+<div id="tabla-tickets" aria-live="polite">
+{% if rows %}
+  <p class="text-body-secondary mb-2">{% blocktrans count counter=page_obj.paginator.count %}{{ counter }} ticket{% plural %}{{ counter }} tickets{% endblocktrans %}</p>
+  <div class="table-responsive">
+    <table class="table align-middle">
+      <caption class="visually-hidden">{% trans "Lista de tickets" %}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{% trans "Número" %}</th>
+          <th scope="col">{% trans "Asunto" %}</th>
+          <th scope="col">{% trans "Solicitante" %}</th>
+          <th scope="col">{% trans "Prioridad" %}</th>
+          <th scope="col">{% trans "Estado" %}</th>
+          <th scope="col">{% trans "SLA restante" %}</th>
+          <th scope="col">{% trans "Asignado" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for row in rows %}{% with ticket=row.ticket %}
+        <tr data-ticket-row>
+          <td class="text-nowrap"><a href="{% url 'tickets:detail' ticket.number %}">{{ ticket.number }}</a></td>
+          <td>{{ ticket.subject }}</td>
+          <td>{{ ticket.requester.name }}</td>
+          <td>{% include "components/priority_badge.html" with level=ticket.priority|slice:"1:" only %}</td>
+          <td>{{ ticket.get_status_display }}</td>
+          <td>{% if row.sla %}{% include "components/sla_badge.html" with state=row.sla.state remaining=row.sla.remaining only %}{% else %}—{% endif %}</td>
+          <td>{% if ticket.assignee %}{{ ticket.assignee.full_name|default:ticket.assignee.email }}{% else %}<span class="text-body-secondary">{% trans "Sin asignar" %}</span>{% endif %}</td>
+        </tr>
+      {% endwith %}{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if page_obj.has_other_pages %}
+  <nav aria-label="{% trans 'Paginación de tickets' %}">
+    <ul class="pagination mb-0" hx-target="#tabla-tickets" hx-swap="outerHTML" hx-push-url="true">
+      {% if page_obj.has_previous %}
+      <li class="page-item"><a class="page-link" href="?{{ filter_query }}&amp;page={{ page_obj.previous_page_number }}" hx-get="?{{ filter_query }}&amp;page={{ page_obj.previous_page_number }}" rel="prev">{% trans "Anterior" %}</a></li>
+      {% else %}
+      <li class="page-item disabled"><span class="page-link">{% trans "Anterior" %}</span></li>
+      {% endif %}
+      <li class="page-item active" aria-current="page"><span class="page-link">{% blocktrans with number=page_obj.number total=page_obj.paginator.num_pages %}Página {{ number }} de {{ total }}{% endblocktrans %}</span></li>
+      {% if page_obj.has_next %}
+      <li class="page-item"><a class="page-link" href="?{{ filter_query }}&amp;page={{ page_obj.next_page_number }}" hx-get="?{{ filter_query }}&amp;page={{ page_obj.next_page_number }}" rel="next">{% trans "Siguiente" %}</a></li>
+      {% else %}
+      <li class="page-item disabled"><span class="page-link">{% trans "Siguiente" %}</span></li>
+      {% endif %}
+    </ul>
+  </nav>
+  {% endif %}
+{% elif has_filters %}
+  {% trans "No hay tickets con estos filtros" as empty_title %}
+  {% trans "Ningún ticket de esta vista coincide con la búsqueda o los filtros elegidos. Quite los filtros para ver toda la vista." as empty_text %}
+  {% trans "Limpiar filtros" as clear_label %}
+  {% include "components/empty_state.html" with title=empty_title text=empty_text action_label=clear_label action_url=clear_url icon="funnel" only %}
+{% else %}
+  {% url 'tickets:create' as create_url %}
+  {% trans "Nuevo ticket" as create_label %}
+  {% if current_view == "mine" %}
+    {% trans "No tiene tickets abiertos asignados" as empty_title %}
+    {% trans "Cuando tome un ticket o se lo asignen, aparecerá aquí. Revise los tickets sin asignar de sus grupos." as empty_text %}
+    {% trans "Ver sin asignar" as action_label %}
+    {% url 'tickets:list' as list_url %}{% with action_url=list_url|add:"?view=unassigned" %}
+    {% include "components/empty_state.html" with title=empty_title text=empty_text action_label=action_label action_url=action_url icon="person-check" only %}
+    {% endwith %}
+  {% elif current_view == "unassigned" %}
+    {% trans "No hay tickets sin asignar" as empty_title %}
+    {% trans "Todos los tickets abiertos de sus grupos tienen un agente. Los tickets nuevos sin agente aparecerán aquí." as empty_text %}
+    {% include "components/empty_state.html" with title=empty_title text=empty_text icon="inbox" only %}
+  {% elif current_view == "due" %}
+    {% trans "Ningún ticket está por vencer" as empty_title %}
+    {% trans "Aquí aparecen los tickets abiertos que ya consumieron el 75 % del tiempo de resolución y aún no vencen." as empty_text %}
+    {% include "components/empty_state.html" with title=empty_title text=empty_text icon="hourglass-split" only %}
+  {% elif current_view == "breached" %}
+    {% trans "No hay tickets incumplidos" as empty_title %}
+    {% trans "Ningún ticket abierto superó su tiempo de resolución. Los tickets en espera no cuentan porque su reloj está detenido." as empty_text %}
+    {% include "components/empty_state.html" with title=empty_title text=empty_text icon="check-circle" only %}
+  {% elif current_view == "requests" %}
+    {% trans "Aún no tiene solicitudes" as empty_title %}
+    {% trans "Cuando registre una solicitud o un incidente, podrá seguir su estado desde aquí." as empty_text %}
+    {% if can_create %}{% include "components/empty_state.html" with title=empty_title text=empty_text action_label=create_label action_url=create_url icon="inbox" only %}{% else %}{% include "components/empty_state.html" with title=empty_title text=empty_text icon="inbox" only %}{% endif %}
+  {% else %}
+    {% trans "Aún no hay tickets" as empty_title %}
+    {% trans "Los tickets que usted puede consultar aparecerán aquí cuando se registren." as empty_text %}
+    {% if can_create %}{% include "components/empty_state.html" with title=empty_title text=empty_text action_label=create_label action_url=create_url icon="inbox" only %}{% else %}{% include "components/empty_state.html" with title=empty_title text=empty_text icon="inbox" only %}{% endif %}
+  {% endif %}
+{% endif %}
+</div>

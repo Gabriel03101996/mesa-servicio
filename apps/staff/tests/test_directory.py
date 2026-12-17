@@ -204,8 +204,8 @@ def test_per03_table_columns_and_status_with_text_and_icon(client: Client) -> No
     response = client.get(URL)
     html = response.content.decode()
     assert rows(response.content) == [
-        ["Pedro Ruiz", "Técnico", "Nivel 3", "Mesa N1", "Ofimática", "Activo"],
-        ["Rita Retirada", "Analista de soporte", "Nivel 1", "—", "—", "Retirado"],
+        ["Pedro Ruiz", "Técnico", "Nivel 3", "Mesa N1", "Ofimática", "Activo", "0"],
+        ["Rita Retirada", "Analista de soporte", "Nivel 1", "—", "—", "Retirado", "0"],
     ]
     assert "bi-person-dash" in html and "bi-check-circle" in html
 

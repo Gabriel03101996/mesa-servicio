@@ -1,4 +1,5 @@
-"""Ticket read queries: visibility, priority preview and SLA indicators (TKT-01, TKT-02, TKT-07).
+"""Ticket read queries: visibility, priority preview, SLA indicators and the work lists
+(TKT-01, TKT-02, TKT-07, TKT-08).
 
 ``ticket_visibility_q`` is the single statement of who sees which ticket (spec 3); the
 ``tickets.view_ticket`` rule evaluates it through ``visible_tickets``, so the rule and the
@@ -8,9 +9,13 @@ lists of T43 cannot drift apart.
 from __future__ import annotations
 
 import datetime as dt
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
+from django.contrib.postgres.search import SearchQuery
+from django.db import models
 from django.db.models import Q, QuerySet
 from django.http import Http404
 from django.utils import timezone
@@ -19,12 +24,24 @@ from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
 from apps.accounts.models import User
-from apps.catalog.models import Category, ItilClass, Priority, TicketType
-from apps.catalog.selectors import calculate_priority, get_schedule, get_sla_target
-from apps.core.business_time import business_minutes_between
+from apps.catalog.models import Category, ItilClass, Priority, SLATarget, TicketType
+from apps.catalog.selectors import (
+    calculate_priority,
+    default_sla_targets,
+    get_schedule,
+    get_sla_target,
+)
+from apps.core.business_time import WorkSchedule, business_minutes_between
 from apps.core.permissions import Role, UserLike, has_role, is_active_superuser, is_active_user
 from apps.staff.models import SupportGroup
-from apps.tickets.models import FINAL_STATUSES, Ticket, TicketStatusChange
+from apps.tickets.models import (
+    FINAL_STATUSES,
+    OPEN_STATUSES,
+    SavedFilter,
+    Ticket,
+    TicketStatus,
+    TicketStatusChange,
+)
 
 # --- Visibility (spec 3) ----------------------------------------------------------------------
 
@@ -125,8 +142,35 @@ def _duration_text(minutes: int) -> str:
     return ngettext("%(minutes)d min", "%(minutes)d min", mins) % {"minutes": mins}
 
 
+class SlaContext:
+    """SLA targets and work schedules loaded once for a list of tickets (RNF-02).
+
+    Two queries when built, none per ticket; a priority without a usable default target
+    falls back to ``get_sla_target``, which raises the error that explains it.
+    """
+
+    def __init__(self, targets: Mapping[str, SLATarget] | None = None) -> None:
+        self._targets: dict[str, SLATarget] = dict(
+            default_sla_targets() if targets is None else targets
+        )
+        self._schedules: dict[int, WorkSchedule] = {}
+
+    def target(self, priority: str) -> SLATarget:
+        if priority not in self._targets:
+            self._targets[priority] = get_sla_target(priority)
+        return self._targets[priority]
+
+    def schedule(self, target: SLATarget) -> WorkSchedule:
+        if target.calendar_id not in self._schedules:
+            self._schedules[target.calendar_id] = get_schedule(target.calendar)
+        return self._schedules[target.calendar_id]
+
+
 def sla_indicator(
-    ticket: Ticket, kind: SlaKind, now: dt.datetime | None = None
+    ticket: Ticket,
+    kind: SlaKind,
+    now: dt.datetime | None = None,
+    context: SlaContext | None = None,
 ) -> SlaIndicator | None:
     """State and remaining business time of the response or resolution deadline.
 
@@ -134,6 +178,7 @@ def sla_indicator(
     cancelled. The response clock never pauses (spec 10.3 rule 3); the resolution clock is
     paused while ``sla_paused_at`` is set (En espera, Resuelto). Breached once the deadline
     passed or the breach flag is set (rule 6). Amber with 25 % or less of the target left.
+    ``context`` avoids the two queries per ticket in lists.
     """
     if ticket.status in FINAL_STATUSES:
         return None
@@ -153,8 +198,12 @@ def sla_indicator(
         moment = date_format(timezone.localtime(due), "d/m/Y H:i")
         return SlaIndicator("breached", _("Venció el %(moment)s") % {"moment": moment}, due)
 
-    target = get_sla_target(ticket.priority)
-    schedule = get_schedule(target.calendar)
+    if context is None:
+        target = get_sla_target(ticket.priority)
+        schedule = get_schedule(target.calendar)
+    else:
+        target = context.target(ticket.priority)
+        schedule = context.schedule(target)
     left = business_minutes_between(reference, due, schedule)
     duration = _duration_text(left)
     if paused_at is not None:
@@ -162,3 +211,153 @@ def sla_indicator(
     total = target.response_minutes if kind == "response" else target.resolution_minutes
     state: SlaState = "warning" if left <= total * WARNING_FRACTION else "ok"
     return SlaIndicator(state, _("Vence en %(time)s") % {"time": duration}, due)
+
+
+# --- Work lists (TKT-08; spec 6.3) -----------------------------------------------------------
+
+
+class TicketView(models.TextChoices):
+    """Tabs of the ticket list. ``requests`` is the only one of a Solicitante."""
+
+    MINE = "mine", _("Mis tickets")
+    UNASSIGNED = "unassigned", _("Sin asignar")
+    DUE = "due", _("Por vencer")
+    BREACHED = "breached", _("Incumplidos")
+    ALL = "all", _("Todos")
+    REQUESTS = "requests", _("Mis solicitudes")
+
+
+STAFF_VIEWS: tuple[TicketView, ...] = (
+    TicketView.MINE,
+    TicketView.UNASSIGNED,
+    TicketView.DUE,
+    TicketView.BREACHED,
+    TicketView.ALL,
+)
+CONSULT_VIEWS: tuple[TicketView, ...] = (TicketView.ALL, TicketView.DUE, TicketView.BREACHED)
+REQUESTER_VIEWS: tuple[TicketView, ...] = (TicketView.REQUESTS,)
+
+# TKT-02: readable numbers such as SD-2026-000123 (the URL pattern of the record).
+_NUMBER = re.compile(r"^[A-Z]{2,5}-\d{4}-\d+$")
+SEARCH_CONFIG = "public.es_unaccent"  # text search configuration of migration 0002
+
+
+def available_views(user: UserLike) -> tuple[TicketView, ...]:
+    """Tabs ``user`` sees, the default one first. None for a user without a role."""
+    if is_active_superuser(user) or has_role(
+        user, Role.ADMINISTRADOR, Role.COORDINADOR, Role.AGENTE
+    ):
+        return STAFF_VIEWS
+    if has_role(user, Role.CONSULTA):
+        return CONSULT_VIEWS
+    if has_role(user, Role.SOLICITANTE):
+        return REQUESTER_VIEWS
+    return ()
+
+
+@dataclass(frozen=True)
+class TicketFilters:
+    """Combinable filters of the ticket list (TKT-08); empty values do not filter."""
+
+    status: str = ""
+    priority: str = ""
+    ticket_type: int | None = None
+    group: int | None = None
+    entity: int | None = None
+    assignee: int | None = None
+    search: str = ""
+
+
+def _view_condition(user: UserLike, view: TicketView, now: dt.datetime) -> Q:
+    open_q = Q(status__in=OPEN_STATUSES)
+    running = open_q & ~Q(status=TicketStatus.ON_HOLD)  # the clock is stopped in En espera
+    if view == TicketView.MINE:
+        return open_q & Q(assignee_id=user.pk)
+    if view == TicketView.UNASSIGNED:
+        condition = open_q & Q(assignee__isnull=True)
+        if is_active_superuser(user) or has_role(user, Role.ADMINISTRADOR, Role.COORDINADOR):
+            return condition
+        own_groups = SupportGroup.objects.filter(members__user_id=user.pk).values("pk")
+        return condition & Q(group_id__in=own_groups)
+    if view == TicketView.DUE:
+        return running & Q(resolution_warn_at__lte=now, resolution_due__gt=now)
+    if view == TicketView.BREACHED:
+        return running & Q(resolution_due__lte=now)
+    return Q()  # ALL, REQUESTS: everything visible
+
+
+def _search_condition(text: str) -> Q:
+    """Exact number, full text (accent-blind, spec 8.3) or requester by name or email."""
+    if _NUMBER.fullmatch(text.upper()):
+        return Q(number=text.upper())
+    query = SearchQuery(text, config=SEARCH_CONFIG, search_type="websearch")
+    return (
+        Q(search_vector=query)
+        | Q(requester__name__unaccent__icontains=text)
+        | Q(requester__email__unaccent__icontains=text)
+    )
+
+
+def list_tickets(
+    user: UserLike,
+    view: TicketView | str,
+    filters: TicketFilters | None = None,
+    now: dt.datetime | None = None,
+) -> QuerySet[Ticket]:
+    """TKT-08: tickets of ``view`` that ``user`` may read, filtered and ordered.
+
+    Built on ``visible_tickets``, so no view or search can reach a ticket the user may not
+    read. A view the user does not have gives nothing. Views:
+
+    - mine: open, assigned to the user.
+    - unassigned: open, without agent; an Agente only those of their groups.
+    - due: open and not En espera, ``resolution_warn_at <= now < resolution_due``.
+    - breached: open and not En espera, ``resolution_due <= now``.
+    - all / requests: everything visible.
+
+    due and breached go by deadline (most urgent first); the rest newest first. The
+    relations shown in the table come with ``select_related`` (no N+1, RNF-02).
+    """
+    if view not in available_views(user):
+        return Ticket.objects.none()
+    view = TicketView(view)
+    filters = filters or TicketFilters()
+    now = now or timezone.now()
+    tickets = visible_tickets(user).filter(_view_condition(user, view, now))
+    exact = {
+        "status": filters.status,
+        "priority": filters.priority,
+        "ticket_type_id": filters.ticket_type,
+        "group_id": filters.group,
+        "entity_id": filters.entity,
+        "assignee_id": filters.assignee,
+    }
+    tickets = tickets.filter(**{name: value for name, value in exact.items() if value})
+    search = filters.search.strip()
+    if search:
+        tickets = tickets.filter(_search_condition(search))
+    if view in (TicketView.DUE, TicketView.BREACHED):
+        return tickets.order_by("resolution_due", "pk")
+    return tickets.order_by("-created_at", "-pk")
+
+
+@dataclass(frozen=True)
+class TicketRow:
+    """A row of the ticket table: the ticket and its resolution SLA (TKT-07)."""
+
+    ticket: Ticket
+    sla: SlaIndicator | None
+
+
+def ticket_rows(tickets: Iterable[Ticket], now: dt.datetime | None = None) -> list[TicketRow]:
+    """Rows with the resolution SLA; a constant number of queries (RNF-02)."""
+    now = now or timezone.now()
+    context = SlaContext()
+    return [TicketRow(t, sla_indicator(t, "resolution", now, context)) for t in tickets]
+
+
+def saved_filters_for(user: UserLike) -> QuerySet[SavedFilter]:
+    """TKT-08: the filters ``user`` saved, by name; never those of another user."""
+    if not is_active_user(user):
+        return SavedFilter.objects.none()
+    return SavedFilter.objects.filter(user_id=user.pk).order_by("name", "pk")

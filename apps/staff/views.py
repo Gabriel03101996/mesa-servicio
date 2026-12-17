@@ -32,6 +32,7 @@ from .selectors import (
     staff_with_relations,
     upcoming_absences,
     with_absent_until,
+    with_open_ticket_count,
 )
 from .services import (
     cancel_absence,
@@ -124,11 +125,12 @@ def member_list(request: HttpRequest) -> HttpResponse:
 @login_required
 @permission_required(LIST_MEMBERS)
 def member_detail(request: HttpRequest, pk: int) -> HttpResponse:
-    """PER-03: read-only staff record. Sensitive data (PER-05) only with its permission;
-    the current load arrives with T43. PER-02: everyone sees "Ausente hasta"; the absences
-    section only with ``staff.manage_absences``, its kind and note only with
+    """PER-03: read-only staff record with the current load (open tickets assigned).
+    Sensitive data (PER-05) only with its permission. PER-02: everyone sees "Ausente hasta";
+    the absences section only with ``staff.manage_absences``, its kind and note only with
     ``staff.view_sensitive``."""
-    member = get_object_or_404(with_absent_until(staff_with_relations()), pk=pk)
+    members = with_open_ticket_count(with_absent_until(staff_with_relations()))
+    member = get_object_or_404(members, pk=pk)
     can_manage_absences = can(request.user, MANAGE_ABSENCES, member)
     context = {
         "member": member,

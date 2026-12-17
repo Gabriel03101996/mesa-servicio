@@ -131,8 +131,8 @@ def test_fnd06_sidebar_lists_eight_entries_in_order(logged_client: Client) -> No
     assert page.nav_entries == NAV_ENTRIES
     assert 'href="/" aria-current="page">Inicio</a>' in body
     # Entries without a screen yet are marked disabled for assistive technology. Inicio,
-    # Personal (PER-03) and Administración (USR-06) already have their screen.
-    assert page.disabled_nav_entries == ["Tickets", "Tareas", "Agenda", "Contratos", "Reportes"]
+    # Personal (PER-03), Administración (USR-06) and Tickets (TKT-08) already have their screen.
+    assert page.disabled_nav_entries == ["Tareas", "Agenda", "Contratos", "Reportes"]
     assert body.count('href="#" aria-disabled="true"') == len(page.disabled_nav_entries)
     assert 'href="/personal/">Personal</a>' in body
     assert 'href="/administracion/usuarios/">Administración</a>' in body

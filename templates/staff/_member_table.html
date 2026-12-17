@@ -13,6 +13,7 @@
           <th scope="col">{% trans "Grupos" %}</th>
           <th scope="col">{% trans "Especialidades" %}</th>
           <th scope="col">{% trans "Estado" %}</th>
+          <th scope="col" class="text-end">{% trans "Tickets abiertos" %}</th>
         </tr>
       </thead>
       <tbody>
@@ -24,6 +25,7 @@
           <td>{% for group in member.groups.all %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
           <td>{% for skill in member.skills.all %}{{ skill.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
           <td>{% include "staff/_status_badge.html" with member=member only %} {% include "staff/_absent_badge.html" with member=member only %}</td>
+          <td class="text-end" data-open-tickets>{{ member.open_tickets }}</td>
         </tr>
       {% endfor %}
       </tbody>

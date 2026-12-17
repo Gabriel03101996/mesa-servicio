@@ -1,6 +1,7 @@
 """Ticket, its status history and the yearly number sequences (TKT-01, TKT-06; spec 8.2).
 
-``contract`` (CON-02), ``csat_score`` (TKT-10) and ``search_vector`` arrive in later tasks.
+``contract`` (CON-02) and ``csat_score`` (TKT-10) arrive in later tasks. ``search_vector`` is
+filled by a PostgreSQL trigger (spec 8.3, migration 0002), never by Python.
 State changes happen only in ``apps.tickets.workflow`` (spec 7.3 rule 3); the CHECK
 constraints below are the database's second line of defense for what each state requires.
 """
@@ -10,6 +11,8 @@ from __future__ import annotations
 from typing import Any, ClassVar, NoReturn
 
 from django.conf import settings
+from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.search import SearchVectorField
 from django.core.exceptions import PermissionDenied
 from django.db import models
 from django.db.models import Q
@@ -110,6 +113,9 @@ class Ticket(BaseModel):
     )
     response_due = models.DateTimeField(_("vence primera respuesta"))
     resolution_due = models.DateTimeField(_("vence resolución"))
+    # Spec 2.4: 75 % of each target consumed, in business time (TKT-07, TKT-08 "Por vencer").
+    response_warn_at = models.DateTimeField(_("aviso de primera respuesta"))
+    resolution_warn_at = models.DateTimeField(_("aviso de resolución"))
     first_response_at = models.DateTimeField(_("primera respuesta"), null=True, blank=True)
     resolved_at = models.DateTimeField(_("resuelto el"), null=True, blank=True)
     closed_at = models.DateTimeField(_("cerrado el"), null=True, blank=True)
@@ -127,8 +133,13 @@ class Ticket(BaseModel):
     )
     resolution_note = models.TextField(_("nota de solución"), blank=True)
     version = models.PositiveIntegerField(_("versión"), default=1, editable=False)
+    # Spec 8.2, 8.3: number, subject and description; maintained by a database trigger.
+    search_vector = SearchVectorField(null=True, editable=False)
 
-    history = HistoricalRecords()
+    history = HistoricalRecords(excluded_fields=["search_vector"])
+
+    # Read by apps that may not import tickets (spec 7.3 rule 4) through ``apps.get_model``.
+    OPEN_STATUSES: ClassVar[tuple[str, ...]] = OPEN_STATUSES
 
     class Meta:
         verbose_name = _("ticket")
@@ -190,6 +201,12 @@ class Ticket(BaseModel):
                 condition=Q(status__in=OPEN_STATUSES),
                 name="tickets_open_res_due_idx",
             ),
+            models.Index(
+                fields=["resolution_warn_at"],
+                condition=Q(status__in=OPEN_STATUSES),
+                name="tickets_open_res_warn_idx",
+            ),
+            GinIndex(fields=["search_vector"], name="tickets_search_gin"),
         ]
 
     def __str__(self) -> str:
@@ -272,3 +289,36 @@ class TicketSequence(models.Model):
 
     def __str__(self) -> str:
         return f"{self.scope} {self.year}: {self.last_number}"
+
+
+class SavedFilter(BaseModel):
+    """Filters of the ticket list a user saved under a name (TKT-08; spec 8.2).
+
+    A personal preference, not a business record: deleting it removes the row.
+    ``query`` holds the list's URL parameters (view, filters and search).
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("usuario"),
+        on_delete=models.CASCADE,
+        related_name="saved_filters",
+    )
+    name = models.CharField(_("nombre"), max_length=60)
+    query = models.JSONField(_("consulta"), default=dict)
+
+    class Meta:
+        verbose_name = _("filtro guardado")
+        verbose_name_plural = _("filtros guardados")
+        ordering = ("name", "id")
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["user", "name"], name="tickets_savedfilter_user_name_uniq"
+            ),
+            models.CheckConstraint(
+                condition=~Q(name=""), name="tickets_savedfilter_name_not_empty"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name

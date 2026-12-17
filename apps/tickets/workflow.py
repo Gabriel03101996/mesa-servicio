@@ -19,7 +19,7 @@ from django.utils.translation import gettext as _
 
 from apps.accounts.models import User
 from apps.catalog.models import ClosureCode, ClosureScope, ClosureUsage
-from apps.catalog.selectors import get_schedule, get_sla_target
+from apps.catalog.selectors import get_schedule, get_sla_target, warn_minutes
 from apps.core.business_time import add_business_minutes, business_seconds_between
 from apps.core.exceptions import BusinessRuleViolation, ConcurrencyConflict, InvalidTransition
 from apps.tickets.models import (
@@ -152,10 +152,12 @@ def _invalid(from_status: str, to_status: str) -> InvalidTransition:
 
 # --- SLA clock (spec 10.3 rules 3 and 5) ----------------------------------------------------
 def _end_pause(ticket: Ticket, now: dt.datetime, *, resume: bool) -> None:
-    """Add the paused business time; when the ticket goes back to work, move resolution_due.
+    """Add the paused business time; when the ticket goes back to work, move resolution_due
+    and resolution_warn_at (75 % of the target, spec 2.4).
 
-    The new deadline uses the formula of rule 4, from the creation instant with the target
-    plus all the paused time, so several pauses give the same result as one.
+    Both use the formula of rule 4, from the creation instant with the target plus all the
+    paused time, so several pauses give the same result as one. The response deadline and
+    its warning never move (rule 3).
     """
     paused_at = ticket.sla_paused_at
     if paused_at is None:
@@ -165,8 +167,12 @@ def _end_pause(ticket: Ticket, now: dt.datetime, *, resume: bool) -> None:
     ticket.paused_seconds += business_seconds_between(paused_at, now, schedule)
     ticket.sla_paused_at = None
     if resume:
+        paused_minutes = ticket.paused_seconds // 60
         ticket.resolution_due = add_business_minutes(
-            ticket.created_at, target.resolution_minutes + ticket.paused_seconds // 60, schedule
+            ticket.created_at, target.resolution_minutes + paused_minutes, schedule
+        )
+        ticket.resolution_warn_at = add_business_minutes(
+            ticket.created_at, warn_minutes(target.resolution_minutes) + paused_minutes, schedule
         )
 
 

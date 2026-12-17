@@ -3,32 +3,58 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.paginator import Paginator
 from django.forms import Form
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.cache import patch_vary_headers
 from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_POST
 from django.views.generic import FormView
 
 from apps.accounts.selectors import search_contacts
 from apps.catalog.models import Category, TicketType
+from apps.core.exceptions import BusinessRuleViolation
 from apps.core.mixins import DomainErrorFormMixin
 from apps.core.permissions import PermissionRequiredMixin, can, permission_required
 
 from .forms import (
     RequesterTicketForm,
+    SavedFilterForm,
     TicketCreateForm,
+    TicketFilterForm,
     active_categories,
     active_subcategories,
 )
-from .rules import CREATE_FOR_OTHERS, CREATE_TICKET
-from .selectors import get_visible_ticket, resolve_priority, sla_indicator, ticket_status_history
-from .services import create_requester_ticket, create_ticket
+from .rules import CREATE_FOR_OTHERS, CREATE_TICKET, SAVE_FILTERS, VIEW_TICKET
+from .selectors import (
+    TicketView,
+    available_views,
+    get_visible_ticket,
+    list_tickets,
+    resolve_priority,
+    saved_filters_for,
+    sla_indicator,
+    ticket_rows,
+    ticket_status_history,
+)
+from .services import (
+    FILTER_PARAMS,
+    create_requester_ticket,
+    create_ticket,
+    delete_filter,
+    save_filter,
+)
+
+TICKETS_PER_PAGE = 25  # TKT-08
 
 
 @method_decorator(login_required, name="dispatch")
@@ -150,3 +176,106 @@ def ticket_detail(request: HttpRequest, number: str) -> HttpResponse:
         "history": ticket_status_history(ticket),
     }
     return render(request, "tickets/ticket_detail.html", context)
+
+
+# --- Ticket list (TKT-08, TKT-07; spec 6.3) -------------------------------------------------
+
+
+def _is_partial_htmx(request: HttpRequest) -> bool:
+    """htmx swap of the table only; a history restore needs the full page."""
+    return (
+        request.headers.get("HX-Request") == "true"
+        and request.headers.get("HX-History-Restore-Request") != "true"
+    )
+
+
+def _list_url(query: dict[str, str]) -> str:
+    base = reverse("tickets:list")
+    return f"{base}?{urlencode(query)}" if query else base
+
+
+@login_required
+@require_GET
+@permission_required(VIEW_TICKET)
+def ticket_list(request: HttpRequest) -> HttpResponse:
+    """TKT-08: work lists in tabs, combinable filters and search in the URL, 25 per page.
+
+    htmx requests get only the table. A Solicitante has the single tab "Mis solicitudes".
+    """
+    views = available_views(request.user)
+    if not views:
+        raise PermissionDenied
+    requested = request.GET.get("view", "")
+    current = TicketView(requested) if requested in views else views[0]
+    form = TicketFilterForm(request.GET, full=TicketView.REQUESTS not in views)
+    form.is_valid()  # invalid values are ignored (TicketFilterForm)
+    params = form.query_params()
+
+    now = timezone.now()
+    tickets = list_tickets(request.user, current, form.filters(), now)
+    page_obj = Paginator(tickets, TICKETS_PER_PAGE).get_page(request.GET.get("page"))
+    can_save = can(request.user, SAVE_FILTERS)
+    context = {
+        "form": form,
+        "current_view": current,
+        "tabs": [
+            {"view": view, "label": view.label, "url": _list_url({"view": view, **params})}
+            for view in views
+        ],
+        "page_obj": page_obj,
+        "rows": ticket_rows(page_obj.object_list, now),
+        "filter_query": urlencode({"view": current, **params}),
+        "has_filters": bool(params),
+        "clear_url": _list_url({"view": current}),
+        "current_params": {"view": current, **params},
+        "can_save_filters": can_save,
+        "saved_filters": (
+            [(saved, _list_url(saved.query)) for saved in saved_filters_for(request.user)]
+            if can_save
+            else []
+        ),
+        "save_form": SavedFilterForm(),
+        "can_create": can(request.user, CREATE_TICKET),
+    }
+    partial = _is_partial_htmx(request)
+    template = "tickets/_ticket_table.html" if partial else "tickets/ticket_list.html"
+    response = render(request, template, context)
+    patch_vary_headers(response, ["HX-Request"])
+    return response
+
+
+def _posted_query(request: HttpRequest) -> dict[str, str]:
+    return {key: request.POST[key] for key in FILTER_PARAMS if request.POST.get(key)}
+
+
+@login_required
+@require_POST
+@permission_required(SAVE_FILTERS)
+def saved_filter_create(request: HttpRequest) -> HttpResponse:
+    """TKT-08: save the list's current filters under a name and go back to them."""
+    query = _posted_query(request)
+    form = SavedFilterForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, _("Escriba un nombre de hasta 60 caracteres para el filtro."))
+        return redirect(_list_url(query))
+    try:
+        saved = save_filter(
+            user=request.user,  # type: ignore[arg-type]
+            name=form.cleaned_data["name"],
+            query=query,
+        )
+    except BusinessRuleViolation as exc:
+        messages.error(request, exc.user_message)
+        return redirect(_list_url(query))
+    messages.success(request, _("Filtro «%(name)s» guardado") % {"name": saved.name})
+    return redirect(_list_url(saved.query))
+
+
+@login_required
+@require_POST
+@permission_required(SAVE_FILTERS)
+def saved_filter_delete(request: HttpRequest, pk: int) -> HttpResponse:
+    """TKT-08: delete one of the user's saved filters; another user's answers 404."""
+    delete_filter(user=request.user, pk=pk)  # type: ignore[arg-type]
+    messages.success(request, _("Filtro eliminado"))
+    return redirect("tickets:list")

@@ -9,8 +9,10 @@
     <span class="visually-hidden">{% trans "Abrir o cerrar el menú" %}</span>
   </button>
 
-  {# Global search (spec 6.2); no results screen yet. #}
-  <form class="sd-search flex-grow-1" role="search" action="#" method="get">
+  {# Global search (spec 6.2, TKT-08): the "Todos" tab of the ticket list; a Solicitante, who
+     has no such tab, lands on "Mis solicitudes". #}
+  <form class="sd-search flex-grow-1" role="search" action="{% url 'tickets:list' %}" method="get">
+    <input type="hidden" name="view" value="all">
     <label for="busqueda-global" class="visually-hidden">{% trans "Búsqueda global" %}</label>
     <input id="busqueda-global" class="form-control" type="search" name="q"
            placeholder="{% trans 'Buscar por número de ticket, asunto, solicitante o contrato' %}">

@@ -1,4 +1,4 @@
-"""Forms of the new ticket screen (TKT-01, TKT-02; spec 6.4).
+"""Forms of the new ticket screen and of the ticket list (TKT-01, TKT-02, TKT-08; spec 6.4).
 
 Forms only validate input; ``apps.tickets.services`` creates the ticket. The category
 cascade (servicio -> categoría -> subcategoría) is filtered by the submitted parent, so
@@ -14,12 +14,14 @@ from django.core.exceptions import ValidationError
 from django.db.models import QuerySet
 from django.utils.translation import gettext_lazy as _
 
-from apps.accounts.models import Contact
-from apps.catalog.models import Category, Impact, Service, TicketType, Urgency
+from apps.accounts.models import Contact, User
+from apps.catalog.models import Category, Impact, Priority, Service, TicketType, Urgency
 from apps.contracts.models import Entity
 from apps.contracts.selectors import active_entities
-from apps.tickets.models import Channel
-from apps.tickets.services import MANUAL_CHANNELS, NewContact
+from apps.staff.models import LINKABLE_ROLES, SupportGroup
+from apps.tickets.models import Channel, TicketStatus
+from apps.tickets.selectors import TicketFilters
+from apps.tickets.services import FILTER_NAME_MAX_LENGTH, MANUAL_CHANNELS, NewContact
 
 SELECT = {"class": "form-select"}
 TEXT = {"class": "form-control"}
@@ -204,3 +206,128 @@ class TicketCreateForm(_TicketBaseForm):
             return
         for name, errors in exc.error_dict.items():
             self.add_error(self._SERVICE_FIELDS.get(name), errors)
+
+
+# --- Ticket list (TKT-08) -------------------------------------------------------------------
+
+
+class TicketFilterForm(forms.Form):
+    """Search and combinable filters of the ticket list; they travel in the query string.
+
+    Invalid values are ignored, not reported (as in the staff directory). A Solicitante
+    (``full=False``) only searches and filters by state.
+    """
+
+    q = forms.CharField(
+        label=_("Buscar"),
+        required=False,
+        max_length=150,
+        widget=forms.TextInput(
+            attrs={
+                **TEXT,
+                "type": "search",
+                "placeholder": _("Número, asunto, descripción o solicitante"),
+                "autocomplete": "off",
+            }
+        ),
+    )
+    status = forms.ChoiceField(
+        label=_("Estado"),
+        required=False,
+        choices=[("", _("Todos")), *TicketStatus.choices],
+        widget=forms.Select(attrs=SELECT),
+    )
+    priority = forms.ChoiceField(
+        label=_("Prioridad"),
+        required=False,
+        choices=[("", _("Todas")), *Priority.choices],
+        widget=forms.Select(attrs=SELECT),
+    )
+    type = forms.ModelChoiceField(
+        label=_("Tipo"),
+        required=False,
+        queryset=TicketType.objects.none(),
+        empty_label=_("Todos"),
+        widget=forms.Select(attrs=SELECT),
+    )
+    group = forms.ModelChoiceField(
+        label=_("Grupo"),
+        required=False,
+        queryset=SupportGroup.objects.none(),
+        empty_label=_("Todos"),
+        widget=forms.Select(attrs=SELECT),
+    )
+    entity = forms.ModelChoiceField(
+        label=_("Entidad"),
+        required=False,
+        queryset=Entity.objects.none(),
+        empty_label=_("Todas"),
+        widget=forms.Select(attrs=SELECT),
+    )
+    assignee = forms.ModelChoiceField(
+        label=_("Asignado"),
+        required=False,
+        queryset=User.objects.none(),
+        empty_label=_("Todos"),
+        widget=forms.Select(attrs=SELECT),
+    )
+
+    SELECTS: ClassVar[tuple[str, ...]] = ("type", "group", "entity", "assignee")
+    REQUESTER_FIELDS: ClassVar[tuple[str, ...]] = ("q", "status")
+
+    def __init__(self, *args: Any, full: bool = True, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if not full:
+            for name in [name for name in self.fields if name not in self.REQUESTER_FIELDS]:
+                del self.fields[name]
+            return
+        self.fields["type"].queryset = active_ticket_types()  # type: ignore[attr-defined]
+        self.fields["group"].queryset = SupportGroup.objects.filter(  # type: ignore[attr-defined]
+            is_active=True
+        ).order_by("name", "pk")
+        self.fields["entity"].queryset = active_entities()  # type: ignore[attr-defined]
+        self.fields["assignee"].queryset = User.objects.filter(  # type: ignore[attr-defined]
+            is_active=True, role__in=LINKABLE_ROLES
+        ).order_by("full_name", "pk")
+
+    def _data(self) -> dict[str, Any]:
+        return getattr(self, "cleaned_data", {})
+
+    def filters(self) -> TicketFilters:
+        """Filters for ``selectors.list_tickets``. Call after ``is_valid()``."""
+        data = self._data()
+
+        def pk(name: str) -> int | None:
+            choice = data.get(name)
+            return choice.pk if choice is not None else None
+
+        return TicketFilters(
+            status=data.get("status", ""),
+            priority=data.get("priority", ""),
+            ticket_type=pk("type"),
+            group=pk("group"),
+            entity=pk("entity"),
+            assignee=pk("assignee"),
+            search=data.get("q", ""),
+        )
+
+    def query_params(self) -> dict[str, str]:
+        """The valid, non-empty filters as query-string values."""
+        data = self._data()
+        params: dict[str, Any] = {}
+        for name in self.fields:
+            value = data.get(name)
+            if name in self.SELECTS:
+                value = value.pk if value is not None else ""
+            params[name] = value
+        return {name: str(value) for name, value in params.items() if value}
+
+
+class SavedFilterForm(forms.Form):
+    """TKT-08: name under which the current filters are saved."""
+
+    name = forms.CharField(
+        label=_("Nombre del filtro"),
+        max_length=FILTER_NAME_MAX_LENGTH,
+        widget=forms.TextInput(attrs={**TEXT, "autocomplete": "off"}),
+    )
