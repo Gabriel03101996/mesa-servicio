@@ -302,10 +302,12 @@ def test_cfg02_permissions_of_each_role() -> None:
     run()
     full = {f"catalog.{action}_{model}" for model in ITIL for action in ("add", "change", "view")}
     read_edit = {f"catalog.{action}_{model}" for model in ITIL for action in ("change", "view")}
-    tickets_read = {  # T41, T45
+    tickets_read = {  # T41, T45, T46
         "tickets.view_ticket",
         "tickets.view_ticketstatuschange",
         "tickets.view_ticketassignment",
+        "tickets.view_ticketmessage",
+        "tickets.view_ticketevent",
     }
     assert codes(Role.ADMINISTRADOR) == full | tickets_read | {
         "accounts.add_user",

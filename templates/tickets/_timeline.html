@@ -1,0 +1,37 @@
+{% load i18n %}<ol class="list-unstyled mb-0" data-timeline>
+  {% for item in timeline %}
+  {% if item.kind == "message" %}{% with message=item.obj %}
+  <li class="card mb-3{% if message.is_internal %} bg-warning-subtle border-warning-subtle{% endif %}" data-message="{{ message.kind }}">
+    <div class="card-body">
+      <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+        <strong>{{ message.author.full_name|default:message.author.email }}</strong>
+        {% if message.is_internal %}
+        <span class="badge text-bg-warning" data-internal-label><i class="bi bi-lock-fill" aria-hidden="true"></i> {% trans "Interna" %}</span>
+        {% else %}
+        <span class="badge text-bg-light"><i class="bi bi-envelope" aria-hidden="true"></i> {% trans "Respuesta pública" %}</span>
+        {% endif %}
+        <span class="text-body-secondary small ms-auto">{{ message.created_at|date:"d/m/Y H:i" }}{% if message.time_spent_minutes %} · {% blocktrans count minutes=message.time_spent_minutes %}{{ minutes }} minuto dedicado{% plural %}{{ minutes }} minutos dedicados{% endblocktrans %}{% endif %}</span>
+      </div>
+      <div class="sd-message-body" style="overflow-wrap:anywhere">{{ message.body|linebreaksbr }}</div>
+    </div>
+  </li>
+  {% endwith %}{% elif item.kind == "status" %}{% with change=item.obj %}
+  <li class="d-flex gap-2 mb-3 small text-body-secondary" data-status-change>
+    <i class="bi bi-arrow-right-circle" aria-hidden="true"></i>
+    <span>{{ change.changed_at|date:"d/m/Y H:i" }} · {% if change.from_status %}{{ change.get_from_status_display }} → {% else %}{% trans "Creación" %} → {% endif %}{{ change.get_to_status_display }} · {% if change.changed_by %}{{ change.changed_by.full_name|default:change.changed_by.email }}{% else %}{% trans "Sistema" %}{% endif %}{% if change.reason %}<span class="d-block">{% trans "Motivo:" %} {{ change.reason }}</span>{% endif %}</span>
+  </li>
+  {% endwith %}{% elif item.kind == "event" %}{% with event=item.obj %}
+  <li class="d-flex gap-2 mb-3 small text-body-secondary" data-event="{{ event.field }}">
+    <i class="bi bi-pencil-square" aria-hidden="true"></i>
+    <span>{{ event.at|date:"d/m/Y H:i" }} · {% if event.kind == "priority_forced" %}{% trans "Prioridad forzada" %}{% else %}{{ event.get_field_display }}{% endif %}: {{ item.old_label }} → <strong>{{ item.new_label }}</strong> · {% if event.by %}{{ event.by.full_name|default:event.by.email }}{% else %}{% trans "Sistema" %}{% endif %}{% if event.reason %}<span class="d-block">{% trans "Justificación:" %} {{ event.reason }}</span>{% endif %}</span>
+  </li>
+  {% endwith %}{% elif item.kind == "assignment" %}{% with assignment=item.obj %}
+  <li class="d-flex gap-2 mb-3 small text-body-secondary" data-assignment>
+    <i class="bi bi-people" aria-hidden="true"></i>
+    <span>{{ assignment.at|date:"d/m/Y H:i" }} · {{ assignment.get_kind_display }}: {{ assignment.from_group.name|default:"—" }} → {{ assignment.to_group.name|default:"—" }}, {{ assignment.from_user.full_name|default:"—" }} → {{ assignment.to_user.full_name|default:_("Sin agente") }} · {% if assignment.by %}{{ assignment.by.full_name|default:assignment.by.email }}{% else %}{% trans "Sistema" %}{% endif %}{% if assignment.reason %}<span class="d-block">{% trans "Motivo:" %} {{ assignment.reason }}</span>{% endif %}</span>
+  </li>
+  {% endwith %}{% endif %}
+  {% empty %}
+  <li class="text-body-secondary">{% trans "Aún no hay movimientos." %}</li>
+  {% endfor %}
+</ol>

@@ -1,14 +1,19 @@
-"""Ticket write services (TKT-01, TKT-02, TKT-03, TKT-08, USR-03; spec 7.3 rule 2).
+"""Ticket write services (TKT-01, TKT-02, TKT-03, TKT-04, TKT-06, TKT-08, USR-03;
+spec 7.3 rule 2).
 
 ``create_ticket`` is the only way a ticket is born: web form, phone and, later, mail intake.
-Priority override (TKT-04) and attachments (TKT-05) arrive in later tasks.
+Attachments (TKT-05) arrive in a later task.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Mapping
 from dataclasses import dataclass
+from email.utils import make_msgid, parseaddr
+from typing import Any
 
+from django.conf import settings
 from django.db import transaction
 from django.http import Http404, HttpRequest
 from django.utils import timezone
@@ -16,35 +21,53 @@ from django.utils.translation import gettext as _
 
 from apps.accounts.models import Contact, User
 from apps.accounts.services import create_contact, get_or_create_own_contact
-from apps.catalog.models import Category, Impact, TicketType, Urgency
+from apps.catalog.models import Category, ClosureCode, Impact, Priority, TicketType, Urgency
 from apps.catalog.selectors import compute_sla_deadlines, compute_sla_warnings
 from apps.contracts.models import Entity
 from apps.core.audit import record_event
 from apps.core.exceptions import BusinessRuleViolation
 from apps.core.models import AuditAction
-from apps.core.permissions import Role, ensure_can, has_role, is_active_superuser
+from apps.core.permissions import Role, can, ensure_can, has_role, is_active_superuser
 from apps.staff.models import SupportGroup
 from apps.staff.selectors import get_default_group
 from apps.tickets.models import (
     OPEN_STATUSES,
     AssignmentKind,
     Channel,
+    EventField,
+    EventKind,
+    MessageKind,
     SavedFilter,
     Ticket,
     TicketAssignment,
+    TicketEvent,
+    TicketMessage,
     TicketStatus,
     TicketStatusChange,
 )
 from apps.tickets.numbering import next_ticket_number
 from apps.tickets.rules import (
+    ADD_INTERNAL_NOTE,
     ASSIGN_TICKET,
     CREATE_TICKET,
+    EDIT_CLASSIFICATION,
     ESCALATE_TICKET,
+    FORCE_PRIORITY,
+    REPLY_PUBLIC,
     SAVE_FILTERS,
     TAKE_TICKET,
+    VIEW_INTERNAL,
 )
 from apps.tickets.selectors import is_assignable, is_higher_level, resolve_priority
-from apps.tickets.workflow import AssignmentChange, change_assignment, lock_ticket
+from apps.tickets.tasks import send_public_reply_email
+from apps.tickets.workflow import (
+    AssignmentChange,
+    change_assignment,
+    ensure_manual_transition,
+    lock_ticket,
+    recompute_sla,
+    transition,
+)
 
 # Channels of a ticket typed in by a person; Correo is set only by mail intake (MAIL).
 MANUAL_CHANNELS: tuple[str, ...] = (Channel.WEB, Channel.PHONE)
@@ -444,3 +467,332 @@ def on_user_deactivated(*, user_id: int, by_id: int | None = None, **_data: obje
     user = User.objects.get(pk=user_id)
     by = User.objects.filter(pk=by_id).first() if by_id is not None else None
     release_user_tickets(user, by=by)
+
+
+# --- Thread (TKT-04) --------------------------------------------------------------------------
+
+MESSAGE_MAX_LENGTH = 20_000
+
+
+def _message_domain() -> str | None:
+    """Domain of the Message-IDs: the one of DEFAULT_FROM_EMAIL (spec 9.3)."""
+    address = parseaddr(settings.DEFAULT_FROM_EMAIL)[1]
+    return address.rpartition("@")[2] or None
+
+
+def _clean_body(body: str, empty_message: str) -> str:
+    body = body.strip()
+    if not body:
+        raise BusinessRuleViolation(empty_message, code="message_body_required")
+    if len(body) > MESSAGE_MAX_LENGTH:
+        raise BusinessRuleViolation(
+            _("El mensaje admite hasta %(max)d caracteres.") % {"max": MESSAGE_MAX_LENGTH},
+            code="message_body_too_long",
+        )
+    return body
+
+
+def _check_time_spent(author: User, time_spent: int | None) -> None:
+    """TKT-04: optional minutes, only for the support staff."""
+    if time_spent is None:
+        return
+    if not can(author, VIEW_INTERNAL):
+        raise BusinessRuleViolation(
+            _("Solo el personal de soporte registra tiempo dedicado."), code="time_spent_staff"
+        )
+    if time_spent <= 0:
+        raise BusinessRuleViolation(
+            _("El tiempo dedicado debe ser mayor que cero minutos."), code="time_spent_positive"
+        )
+
+
+def _post_public_reply(
+    ticket: Ticket, author: User, body: str, time_spent: int | None, now: dt.datetime
+) -> TicketMessage:
+    """Insert a public reply on a ticket already locked by the caller (TKT-04).
+
+    - Email to the requester, queued on commit (spec 7.3 rule 2), unless the author is the
+      requester themself; the Message-ID is fixed now so the task is idempotent.
+    - First public reply of a staff member: ``first_response_at`` (spec 10.3 rule 2). The
+      caller saves the ticket.
+    """
+    is_requester = ticket.requester.user_id == author.pk
+    message = TicketMessage.objects.create(
+        ticket=ticket,
+        author=author,
+        kind=MessageKind.PUBLIC,
+        body=body,
+        time_spent_minutes=time_spent,
+        created_at=now,
+        email_message_id="" if is_requester else make_msgid(domain=_message_domain()),
+    )
+    if not is_requester:
+        message_pk = message.pk
+        transaction.on_commit(lambda: send_public_reply_email.delay(message_pk))
+    if ticket.first_response_at is None and can(author, VIEW_INTERNAL):
+        ticket.first_response_at = now
+    return message
+
+
+def _touch(ticket: Ticket, by: User) -> None:
+    """New version of a locked ticket (TKT-11) and save."""
+    ticket.version += 1
+    ticket.updated_by = by
+    ticket.save()
+
+
+@transaction.atomic
+def add_public_reply(
+    ticket: Ticket,
+    author: User,
+    body: str,
+    time_spent: int | None = None,
+    *,
+    expected_version: int | None = None,
+    request: HttpRequest | None = None,
+) -> TicketMessage:
+    """TKT-04: public reply of the staff or of the Solicitante whose ticket it is.
+
+    Sent by email to the requester (never back to them when they wrote it). Raises
+    ``PermissionDenied``, ``ConcurrencyConflict`` or ``BusinessRuleViolation``.
+    """
+    ensure_can(author, REPLY_PUBLIC)
+    body = _clean_body(body, _("Escriba la respuesta."))
+    _check_time_spent(author, time_spent)
+    locked = lock_ticket(ticket, _version(ticket, expected_version))
+    ensure_can(author, REPLY_PUBLIC, locked)
+    message = _post_public_reply(locked, author, body, time_spent, timezone.now())
+    _touch(locked, author)
+    record_event(
+        AuditAction.TICKET_PUBLIC_REPLY,
+        actor=author,
+        obj=locked,
+        request=request,
+        detail={"number": locked.number, "message": message.pk},
+    )
+    return message
+
+
+@transaction.atomic
+def add_internal_note(
+    ticket: Ticket,
+    author: User,
+    body: str,
+    time_spent: int | None = None,
+    *,
+    expected_version: int | None = None,
+    request: HttpRequest | None = None,
+) -> TicketMessage:
+    """TKT-04: internal note of the support staff; never sent by email."""
+    ensure_can(author, ADD_INTERNAL_NOTE)
+    body = _clean_body(body, _("Escriba la nota."))
+    _check_time_spent(author, time_spent)
+    locked = lock_ticket(ticket, _version(ticket, expected_version))
+    ensure_can(author, ADD_INTERNAL_NOTE, locked)
+    message = TicketMessage.objects.create(
+        ticket=locked,
+        author=author,
+        kind=MessageKind.INTERNAL,
+        body=body,
+        time_spent_minutes=time_spent,
+        created_at=timezone.now(),
+    )
+    _touch(locked, author)
+    record_event(
+        AuditAction.TICKET_INTERNAL_NOTE,
+        actor=author,
+        obj=locked,
+        request=request,
+        detail={"number": locked.number, "message": message.pk},
+    )
+    return message
+
+
+# --- Priority, impact and urgency (TKT-02) ---------------------------------------------------
+
+
+def _field_event(
+    ticket: Ticket,
+    field: EventField,
+    old: object,
+    new: object,
+    by: User | None,
+    now: dt.datetime,
+    *,
+    kind: EventKind = EventKind.FIELD_CHANGED,
+    reason: str = "",
+) -> TicketEvent:
+    return TicketEvent.objects.create(
+        ticket=ticket,
+        kind=kind,
+        field=field,
+        old_value="" if old is None else str(old),
+        new_value="" if new is None else str(new),
+        reason=reason,
+        by=by,
+        at=now,
+    )
+
+
+@transaction.atomic
+def force_priority(
+    ticket: Ticket,
+    priority: str,
+    justification: str,
+    by: User,
+    *,
+    expected_version: int | None = None,
+    request: HttpRequest | None = None,
+) -> Ticket:
+    """TKT-02: Coordinador and Administrador force the priority with a justification.
+
+    The priority is marked as forced, so impact and urgency no longer change it; deadlines
+    and 75 % warnings are recalculated from the creation, minus pauses (spec 10.3 rule 4).
+    """
+    ensure_can(by, FORCE_PRIORITY)
+    justification = justification.strip()
+    if not justification:
+        raise BusinessRuleViolation(
+            _("Escriba la justificación para forzar la prioridad."),
+            code="priority_justification_required",
+        )
+    if priority not in Priority.values:
+        raise BusinessRuleViolation(_("Seleccione una prioridad válida."), code="priority_invalid")
+    locked = lock_ticket(ticket, _version(ticket, expected_version))
+    ensure_can(by, FORCE_PRIORITY, locked)
+    old = locked.priority
+    now = timezone.now()
+    _field_event(
+        locked,
+        EventField.PRIORITY,
+        old,
+        priority,
+        by,
+        now,
+        kind=EventKind.PRIORITY_FORCED,
+        reason=justification,
+    )
+    locked.priority = priority
+    locked.priority_overridden = True
+    recompute_sla(locked)
+    _touch(locked, by)
+    record_event(
+        AuditAction.TICKET_PRIORITY_FORCED,
+        actor=by,
+        obj=locked,
+        request=request,
+        detail={"number": locked.number, "from": old, "to": priority},
+    )
+    return locked
+
+
+@transaction.atomic
+def update_classification(
+    ticket: Ticket,
+    impact: str,
+    urgency: str,
+    by: User,
+    *,
+    expected_version: int | None = None,
+    request: HttpRequest | None = None,
+) -> Ticket:
+    """TKT-02: change impact and urgency of an open ticket.
+
+    Unless the priority is forced, it is recalculated with the creation rule (spec 2.1:
+    matrix, or the category's default for a service request); only if it changes are the
+    deadlines and warnings recalculated (spec 2.1, 10.3 rule 4).
+    """
+    ensure_can(by, EDIT_CLASSIFICATION)
+    if impact not in Impact.values or urgency not in Urgency.values:
+        raise BusinessRuleViolation(
+            _("Seleccione un impacto y una urgencia válidos."), code="classification_invalid"
+        )
+    locked = lock_ticket(ticket, _version(ticket, expected_version))
+    ensure_can(by, EDIT_CLASSIFICATION, locked)
+    if (locked.impact, locked.urgency) == (impact, urgency):
+        raise BusinessRuleViolation(
+            _("El impacto y la urgencia no cambiaron."), code="classification_unchanged"
+        )
+    now = timezone.now()
+    before = {"impact": locked.impact, "urgency": locked.urgency, "priority": locked.priority}
+    if locked.impact != impact:
+        _field_event(locked, EventField.IMPACT, locked.impact, impact, by, now)
+    if locked.urgency != urgency:
+        _field_event(locked, EventField.URGENCY, locked.urgency, urgency, by, now)
+    locked.impact, locked.urgency = impact, urgency
+    if not locked.priority_overridden:
+        priority = resolve_priority(locked.ticket_type, impact, urgency, locked.category)
+        if priority != locked.priority:
+            _field_event(locked, EventField.PRIORITY, locked.priority, priority, by, now)
+            locked.priority = priority
+            recompute_sla(locked)
+    _touch(locked, by)
+    record_event(
+        AuditAction.TICKET_CLASSIFICATION_CHANGED,
+        actor=by,
+        obj=locked,
+        request=request,
+        detail={
+            "number": locked.number,
+            "from": before,
+            "to": {"impact": impact, "urgency": urgency, "priority": locked.priority},
+        },
+    )
+    return locked
+
+
+# --- State changes from the record (TKT-06) --------------------------------------------------
+
+
+@transaction.atomic
+def change_status(
+    ticket: Ticket,
+    to_status: str,
+    by: User,
+    *,
+    expected_version: int | None = None,
+    reason: str = "",
+    category: Category | None = None,
+    closure_code: ClosureCode | None = None,
+    resolution_note: str = "",
+    request: HttpRequest | None = None,
+) -> Ticket:
+    """TKT-06: a manual transition the user may make (``allowed_manual_transitions``).
+
+    The requirements are the workflow's: En espera needs a reason (and pauses the SLA);
+    Resolver a category, a closure code of use "resolve" and a solution note, which is also
+    posted as a public reply; Cancelar a code of use "cancel" and a reason. Category and
+    closure code changes appear in the timeline as ``TicketEvent``.
+    """
+    locked = lock_ticket(ticket, _version(ticket, expected_version))
+    ensure_manual_transition(by, locked, to_status)
+    target = TicketStatus(to_status)
+    data: dict[str, Any] = {"reason": reason}
+    if target == TicketStatus.RESOLVED:
+        data |= {
+            "category": category or locked.category,
+            "closure_code": closure_code,
+            "resolution_note": resolution_note,
+        }
+    elif target == TicketStatus.CANCELLED:
+        data["closure_code"] = closure_code
+    old_category, old_code, source = locked.category_id, locked.closure_code_id, locked.status
+    result = transition(locked, target, by, locked.version, **data)
+    now = timezone.now()
+    if result.category_id != old_category:
+        _field_event(result, EventField.CATEGORY, old_category, result.category_id, by, now)
+    if result.closure_code_id != old_code:
+        _field_event(result, EventField.CLOSURE_CODE, old_code, result.closure_code_id, by, now)
+    if target == TicketStatus.RESOLVED:
+        responded = result.first_response_at
+        _post_public_reply(result, by, result.resolution_note, None, now)
+        if result.first_response_at != responded:
+            result.save(update_fields=["first_response_at"])
+    record_event(
+        AuditAction.TICKET_STATUS_CHANGED,
+        actor=by,
+        obj=result,
+        request=request,
+        detail={"number": result.number, "from": source, "to": result.status},
+    )
+    return result

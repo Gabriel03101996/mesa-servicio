@@ -164,14 +164,21 @@ def default_sla_targets() -> dict[str, SLATarget]:
 
 
 def compute_sla_deadlines(
-    start: dt.datetime, priority: str, policy: SLAPolicy | None = None
+    start: dt.datetime,
+    priority: str,
+    policy: SLAPolicy | None = None,
+    paused_minutes: int = 0,
 ) -> tuple[dt.datetime, dt.datetime]:
-    """``(response_due, resolution_due)`` from ``start`` (spec 10.3, rule 1). Two queries."""
+    """``(response_due, resolution_due)`` from ``start`` (spec 10.3, rules 1 and 4). Two queries.
+
+    ``paused_minutes`` moves only the resolution deadline: the response clock never pauses
+    (rule 3). With a pause, rule 4: creation + new target + paused time.
+    """
     target = get_sla_target(priority, policy)
     schedule = get_schedule(target.calendar)
     return (
         add_business_minutes(start, target.response_minutes, schedule),
-        add_business_minutes(start, target.resolution_minutes, schedule),
+        add_business_minutes(start, target.resolution_minutes + paused_minutes, schedule),
     )
 
 

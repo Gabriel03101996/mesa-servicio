@@ -115,7 +115,7 @@ class TicketWorld:
                 "resolution_note": "Se corrigió la configuración del módulo.",
             }
         if target == S.CANCELLED:
-            return {"closure_code": self.cancel_code}
+            return {"closure_code": self.cancel_code, "reason": "Duplicado de otro ticket"}
         if target == S.NEW:  # back to the group's queue (spec 2.5 rule 5)
             return {"assignee": None}
         return {}

@@ -1,0 +1,55 @@
+{% load i18n %}<section class="mb-4 card" aria-labelledby="panel-estado" data-panel="status">
+  <div class="card-body">
+    <h2 id="panel-estado" class="sd-block-title">{% trans "Estado" %}</h2>
+    <p class="mb-3">{{ ticket.get_status_display }}</p>
+    <div class="d-flex flex-wrap gap-2">
+      {% for target in transitions %}
+      {% if target == "in_progress" %}
+      <form method="post" action="{% url 'tickets:status' ticket.number %}">
+        {% csrf_token %}{{ status_form.version }}<input type="hidden" name="to_status" value="in_progress">
+        <button type="submit" class="btn btn-outline-primary" data-transition="in_progress">{% if ticket.status == "on_hold" %}{% trans "Reanudar" %}{% elif ticket.status == "resolved" %}{% trans "Reabrir" %}{% else %}{% trans "Iniciar trabajo" %}{% endif %}</button>
+      </form>
+      {% else %}
+      <button type="button" class="btn {% if target == 'resolved' %}btn-primary{% elif target == 'cancelled' %}btn-outline-danger{% else %}btn-outline-primary{% endif %}" data-transition="{{ target }}" data-bs-toggle="collapse" data-bs-target="#form-estado-{{ target }}" aria-expanded="{% if open_form == 'status' and status_form.initial.to_status == target %}true{% else %}false{% endif %}" aria-controls="form-estado-{{ target }}">{% if target == "on_hold" %}{% trans "Poner en espera" %}{% elif target == "resolved" %}{% trans "Resolver" %}{% elif target == "cancelled" %}{% trans "Cancelar ticket" %}{% endif %}</button>
+      {% endif %}
+      {% endfor %}
+    </div>
+
+    {% for target in transitions %}{% if target != "in_progress" %}
+    <form id="form-estado-{{ target }}" class="collapse mt-3{% if open_form == 'status' and status_form.initial.to_status == target %} show{% endif %}" method="post" action="{% url 'tickets:status' ticket.number %}" data-form="status-{{ target }}">
+      {% csrf_token %}{{ status_form.version }}<input type="hidden" name="to_status" value="{{ target }}">
+      {% if target == "resolved" %}
+      <div class="mb-2">
+        <label class="form-label" for="id_resolve_category">{{ status_form.category.label }}</label>
+        <select name="category" id="id_resolve_category" class="form-select" required>
+          {% for value, label in status_form.category.field.choices %}<option value="{{ value }}"{% if value|stringformat:"s" == status_form.category.value|stringformat:"s" %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      {% endif %}
+      {% if target == "resolved" or target == "cancelled" %}
+      <div class="mb-2">
+        <label class="form-label" for="id_{{ target }}_closure_code">{{ status_form.closure_code.label }}</label>
+        <select name="closure_code" id="id_{{ target }}_closure_code" class="form-select" required>
+          <option value="">{% trans "Seleccione…" %}</option>
+          {% if target == "resolved" %}{% for code in resolve_codes %}<option value="{{ code.pk }}"{% if code.pk|stringformat:"s" == status_form.initial.closure_code|stringformat:"s" %} selected{% endif %}>{{ code.name }}</option>{% endfor %}
+          {% else %}{% for code in cancel_codes %}<option value="{{ code.pk }}"{% if code.pk|stringformat:"s" == status_form.initial.closure_code|stringformat:"s" %} selected{% endif %}>{{ code.name }}</option>{% endfor %}{% endif %}
+        </select>
+      </div>
+      {% endif %}
+      {% if target == "resolved" %}
+      <div class="mb-2">
+        <label class="form-label" for="id_resolution_note">{{ status_form.resolution_note.label }}</label>
+        <textarea name="resolution_note" id="id_resolution_note" class="form-control" rows="4" required aria-describedby="ayuda-nota">{% if status_form.initial.to_status == target %}{{ status_form.initial.resolution_note|default:"" }}{% endif %}</textarea>
+        <div id="ayuda-nota" class="form-text">{{ status_form.resolution_note.help_text }}</div>
+      </div>
+      {% else %}
+      <div class="mb-2">
+        <label class="form-label" for="id_{{ target }}_reason">{% if target == "on_hold" %}{% trans "Motivo de la espera" %}{% else %}{% trans "Motivo de la cancelación" %}{% endif %}</label>
+        <textarea name="reason" id="id_{{ target }}_reason" class="form-control" rows="3" required>{% if status_form.initial.to_status == target %}{{ status_form.initial.reason|default:"" }}{% endif %}</textarea>
+      </div>
+      {% endif %}
+      <button type="submit" class="btn btn-primary">{% if target == "on_hold" %}{% trans "Confirmar espera" %}{% elif target == "resolved" %}{% trans "Confirmar solución" %}{% else %}{% trans "Confirmar cancelación" %}{% endif %}</button>
+    </form>
+    {% endif %}{% endfor %}
+  </div>
+</section>

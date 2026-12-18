@@ -14,15 +14,22 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from apps.accounts.models import User
 from apps.catalog.models import ClosureCode, ClosureScope, ClosureUsage
-from apps.catalog.selectors import get_schedule, get_sla_target, warn_minutes
-from apps.core.business_time import add_business_minutes, business_seconds_between
+from apps.catalog.selectors import (
+    compute_sla_deadlines,
+    compute_sla_warnings,
+    get_schedule,
+    get_sla_target,
+)
+from apps.core.business_time import business_seconds_between
 from apps.core.exceptions import BusinessRuleViolation, ConcurrencyConflict, InvalidTransition
+from apps.core.permissions import can
 from apps.staff.models import SupportGroup
 from apps.tickets.models import (
     FINAL_STATUSES,
@@ -32,6 +39,7 @@ from apps.tickets.models import (
     TicketStatus,
     TicketStatusChange,
 )
+from apps.tickets.rules import CHANGE_ANY_STATUS, CHANGE_OWN_STATUS
 
 S = TicketStatus
 Requirement = Callable[[Ticket, str], None]
@@ -58,6 +66,14 @@ def require_reason(ticket: Ticket, reason: str) -> None:
     if not reason:
         raise BusinessRuleViolation(
             _("Indique el motivo por el que el ticket queda en espera."), code="reason_required"
+        )
+
+
+def require_cancel_reason(ticket: Ticket, reason: str) -> None:
+    """Spec 2.5 rule 4: Cancelado exige motivo."""
+    if not reason:
+        raise BusinessRuleViolation(
+            _("Indique el motivo de la cancelación."), code="cancel_reason_required"
         )
 
 
@@ -123,7 +139,9 @@ class Transition:
     fields: tuple[str, ...] = field(default=())
 
 
-_CANCEL = Transition(requirements=(require_cancel_code,), fields=("closure_code",))
+_CANCEL = Transition(
+    requirements=(require_cancel_code, require_cancel_reason), fields=("closure_code",)
+)
 # Back to the group's queue (spec 2.5 rule 5): used only by change_assignment().
 _TO_QUEUE = Transition(requirements=(require_no_assignee,), fields=("group", "assignee"))
 
@@ -157,6 +175,51 @@ def allowed_targets(status: str) -> list[TicketStatus]:
     return [target for source, target in TRANSITIONS if source == status]
 
 
+# Transitions offered on the record (T46). Back to Nuevo and Nuevo -> Asignado belong to
+# the assignment panel; Resuelto -> Cerrado happens on its own after 3 business days (2.5-2).
+_CANCELLATIONS: frozenset[tuple[TicketStatus, TicketStatus]] = frozenset(
+    (source, S.CANCELLED) for source in (S.NEW, S.ASSIGNED, S.IN_PROGRESS, S.ON_HOLD)
+)
+_WORK_TRANSITIONS: frozenset[tuple[TicketStatus, TicketStatus]] = frozenset(
+    {
+        (S.ASSIGNED, S.IN_PROGRESS),
+        (S.IN_PROGRESS, S.ON_HOLD),
+        (S.ON_HOLD, S.IN_PROGRESS),
+        (S.IN_PROGRESS, S.RESOLVED),
+        (S.RESOLVED, S.IN_PROGRESS),
+    }
+)
+
+
+def allowed_manual_transitions(user: User, ticket: Ticket) -> list[TicketStatus]:
+    """States ``user`` may move ``ticket`` to from its record, in table order (TKT-06).
+
+    Coordinador and Administrador: the work transitions and cancelling. Agente: the work
+    transitions of the tickets assigned to them. Anyone else: none.
+    """
+    if can(user, CHANGE_ANY_STATUS, ticket):
+        allowed = _WORK_TRANSITIONS | _CANCELLATIONS
+    elif can(user, CHANGE_OWN_STATUS, ticket):
+        allowed = _WORK_TRANSITIONS
+    else:
+        return []
+    return [
+        target
+        for source, target in TRANSITIONS
+        if (source, target) in allowed and source == ticket.status
+    ]
+
+
+def ensure_manual_transition(user: User, ticket: Ticket, to_status: str) -> None:
+    """Raise ``InvalidTransition`` for a move outside the table and ``PermissionDenied`` for
+    one the user may not make from the record (TKT-06)."""
+    source = TicketStatus(ticket.status)
+    if to_status not in TicketStatus.values or (source, to_status) not in TRANSITIONS:
+        raise _invalid(source, to_status)
+    if to_status not in allowed_manual_transitions(user, ticket):
+        raise PermissionDenied(_("No tiene permiso para realizar esta acción."))
+
+
 def _invalid(from_status: str, to_status: str) -> InvalidTransition:
     params = {
         "from": TicketStatus(from_status).label,
@@ -169,13 +232,28 @@ def _invalid(from_status: str, to_status: str) -> InvalidTransition:
 
 
 # --- SLA clock (spec 10.3 rules 3 and 5) ----------------------------------------------------
-def _end_pause(ticket: Ticket, now: dt.datetime, *, resume: bool) -> None:
-    """Add the paused business time; when the ticket goes back to work, move resolution_due
-    and resolution_warn_at (75 % of the target, spec 2.4).
+def recompute_sla(ticket: Ticket) -> None:
+    """Deadlines and 75 % warnings of ``ticket`` for its current priority (spec 10.3 rule 4).
 
-    Both use the formula of rule 4, from the creation instant with the target plus all the
-    paused time, so several pauses give the same result as one. The response deadline and
-    its warning never move (rule 3).
+    From the creation instant with the target plus the paused business time, through the
+    same functions as the creation (T42), so several pauses give the same result as one and
+    a priority change gives the same result as if the ticket had been born with it. The
+    caller saves the ticket. While paused, ``_end_pause`` moves the resolution again on
+    resume, already with the current priority.
+    """
+    paused_minutes = ticket.paused_seconds // 60
+    ticket.response_due, ticket.resolution_due = compute_sla_deadlines(
+        ticket.created_at, ticket.priority, paused_minutes=paused_minutes
+    )
+    ticket.response_warn_at, ticket.resolution_warn_at = compute_sla_warnings(
+        ticket.created_at, ticket.priority, paused_minutes
+    )
+
+
+def _end_pause(ticket: Ticket, now: dt.datetime, *, resume: bool) -> None:
+    """Add the paused business time; when the ticket goes back to work, move the deadlines
+    with ``recompute_sla`` (spec 10.3 rules 3 and 5). The response deadline and its warning
+    never move, as they do not depend on the paused time.
     """
     paused_at = ticket.sla_paused_at
     if paused_at is None:
@@ -185,13 +263,7 @@ def _end_pause(ticket: Ticket, now: dt.datetime, *, resume: bool) -> None:
     ticket.paused_seconds += business_seconds_between(paused_at, now, schedule)
     ticket.sla_paused_at = None
     if resume:
-        paused_minutes = ticket.paused_seconds // 60
-        ticket.resolution_due = add_business_minutes(
-            ticket.created_at, target.resolution_minutes + paused_minutes, schedule
-        )
-        ticket.resolution_warn_at = add_business_minutes(
-            ticket.created_at, warn_minutes(target.resolution_minutes) + paused_minutes, schedule
-        )
+        recompute_sla(ticket)
 
 
 def _apply_clock(ticket: Ticket, source: TicketStatus, target: TicketStatus) -> dt.datetime:

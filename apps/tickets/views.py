@@ -18,32 +18,41 @@ from django.utils.cache import patch_vary_headers
 from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_POST
-from django.views.generic import FormView
+from django.views.generic import FormView, View
 
 from apps.accounts.selectors import search_contacts
-from apps.catalog.models import Category, TicketType
-from apps.core.exceptions import BusinessRuleViolation
+from apps.catalog.models import Category, ClosureUsage, TicketType
+from apps.core.exceptions import BusinessRuleViolation, DomainError
 from apps.core.mixins import DomainErrorFormMixin
-from apps.core.permissions import PermissionRequiredMixin, can, permission_required
+from apps.core.permissions import PermissionRequiredMixin, can, ensure_can, permission_required
 from apps.staff.models import SupportGroup
 
 from .forms import (
     AssignForm,
+    ClassificationForm,
     EscalateForm,
+    ForcePriorityForm,
+    MessageForm,
     RequesterTicketForm,
     SavedFilterForm,
+    StatusChangeForm,
     TakeForm,
     TicketCreateForm,
     TicketFilterForm,
     active_categories,
     active_subcategories,
+    closure_codes,
 )
-from .models import Ticket
+from .models import MessageKind, Ticket
 from .rules import (
+    ADD_INTERNAL_NOTE,
     ASSIGN_TICKET,
     CREATE_FOR_OTHERS,
     CREATE_TICKET,
+    EDIT_CLASSIFICATION,
     ESCALATE_TICKET,
+    FORCE_PRIORITY,
+    REPLY_PUBLIC,
     SAVE_FILTERS,
     TAKE_TICKET,
     VIEW_TICKET,
@@ -59,20 +68,25 @@ from .selectors import (
     resolve_priority,
     saved_filters_for,
     sla_indicator,
-    ticket_assignment_history,
     ticket_rows,
-    ticket_status_history,
+    ticket_timeline,
 )
 from .services import (
     FILTER_PARAMS,
+    add_internal_note,
+    add_public_reply,
     assign_ticket,
+    change_status,
     create_requester_ticket,
     create_ticket,
     delete_filter,
     escalate_ticket,
+    force_priority,
     save_filter,
     take_ticket,
+    update_classification,
 )
+from .workflow import allowed_manual_transitions
 
 TICKETS_PER_PAGE = 25  # TKT-08
 
@@ -181,32 +195,232 @@ def priority_preview(request: HttpRequest) -> HttpResponse:
     return render(request, "tickets/_priority_preview.html", {"priority": priority})
 
 
+def _draft_key(number: str) -> str:
+    return f"tickets:draft:{number}"
+
+
 @login_required
 @require_GET
 def ticket_detail(request: HttpRequest, number: str) -> HttpResponse:
-    """TKT-02, TKT-07, TKT-03: record of a ticket with its assignment panel; 404 when the
-    user may not see it. The thread and the other actions arrive with TKT-04.
+    """TKT-02, TKT-03, TKT-04, TKT-06, TKT-07: record of a ticket with its timeline, reply
+    box and actions; 404 when the user may not see it. Consulta only reads.
+
+    A form that failed (invalid data, business rule or version conflict, TKT-11) comes back
+    with what the user wrote, kept in the session by ``_RecordActionView``.
     """
     ticket = get_visible_ticket(request.user, number)
-    user = request.user
+    user: Any = request.user
+    draft = request.session.pop(_draft_key(ticket.number), None) or {}
+    drafted = draft.get("data", {}) if isinstance(draft.get("data"), dict) else {}
+    open_form = draft.get("form", "")
+
+    def initial(form_key: str, **defaults: Any) -> dict[str, Any]:
+        values = dict(defaults, version=ticket.version)
+        if open_form == form_key:
+            values |= {k: v for k, v in drafted.items() if k != "version"}
+        return values
+
     can_assign = can(user, ASSIGN_TICKET, ticket)
     can_escalate = can(user, ESCALATE_TICKET, ticket)
+    can_note = can(user, ADD_INTERNAL_NOTE, ticket)
+    can_reply = can(user, REPLY_PUBLIC, ticket)
+    transitions = allowed_manual_transitions(user, ticket)
+    can_classify = can(user, EDIT_CLASSIFICATION, ticket)
+    can_force = can(user, FORCE_PRIORITY, ticket)
+    default_kind = MessageKind.INTERNAL if can_note else MessageKind.PUBLIC
     context = {
         "ticket": ticket,
         "response_sla": sla_indicator(ticket, "response"),
         "resolution_sla": sla_indicator(ticket, "resolution"),
-        "history": ticket_status_history(ticket),
-        "assignments": ticket_assignment_history(ticket),
+        "timeline": ticket_timeline(user, ticket),
+        "open_form": open_form,
         "can_take": can(user, TAKE_TICKET, ticket),
         "can_assign": can_assign,
         "can_escalate": can_escalate,
         "take_form": TakeForm(initial={"version": ticket.version}),
-        "assign_form": AssignForm(ticket=ticket, by=user) if can_assign else None,  # type: ignore[arg-type]
-        "escalate_form": (
-            EscalateForm(ticket=ticket, by=user) if can_escalate else None  # type: ignore[arg-type]
+        "assign_form": AssignForm(ticket=ticket, by=user) if can_assign else None,
+        "escalate_form": EscalateForm(ticket=ticket, by=user) if can_escalate else None,
+        "message_form": (
+            MessageForm(staff=can_note, initial=initial("message", kind=default_kind))
+            if can_reply or can_note
+            else None
+        ),
+        "transitions": transitions,
+        "resolve_codes": closure_codes(ClosureUsage.RESOLVE, ticket) if transitions else [],
+        "cancel_codes": closure_codes(ClosureUsage.CANCEL, ticket) if transitions else [],
+        "status_form": (
+            StatusChangeForm(ticket=ticket, targets=transitions, initial=initial("status"))
+            if transitions
+            else None
+        ),
+        "classification_form": (
+            ClassificationForm(
+                initial=initial("classification", impact=ticket.impact, urgency=ticket.urgency)
+            )
+            if can_classify
+            else None
+        ),
+        "force_form": (
+            ForcePriorityForm(initial=initial("priority", priority=ticket.priority))
+            if can_force
+            else None
         ),
     }
     return render(request, "tickets/ticket_detail.html", context)
+
+
+# --- Thread, classification, priority and state from the record (TKT-04, TKT-02, TKT-06) ---
+
+
+@method_decorator(login_required, name="dispatch")
+class _RecordActionView(View):
+    """POST of one form of the record. Thin: validate, call the service, go back.
+
+    Business errors are raised to ``DomainErrorMiddleware``, which calls
+    ``handle_domain_error``: what the user wrote is kept in the session and shown again in
+    the record with the error (spec 12: errors without losing what was written; TKT-11).
+    """
+
+    http_method_names = ["post"]  # noqa: RUF012 (declared by View)
+    form_key = ""
+    draft_fields: tuple[str, ...] = ()
+
+    def ticket(self) -> Ticket:
+        return get_visible_ticket(self.request.user, self.kwargs["number"])
+
+    def keep_draft(self, ticket_number: str) -> None:
+        data = {name: self.request.POST.get(name, "") for name in self.draft_fields}
+        self.request.session[_draft_key(ticket_number)] = {"form": self.form_key, "data": data}
+
+    def invalid(self, form: Form, ticket: Ticket) -> HttpResponse:
+        self.keep_draft(ticket.number)
+        return _invalid_form(self.request, form, ticket.number)
+
+    def handle_domain_error(self, request: HttpRequest, exc: DomainError) -> HttpResponse:
+        number = self.kwargs["number"]
+        self.keep_draft(number)
+        messages.error(request, exc.user_message)
+        return redirect("tickets:detail", number=number)
+
+
+class TicketMessageView(_RecordActionView):
+    """TKT-04: public reply or internal note."""
+
+    form_key = "message"
+    draft_fields = ("kind", "body", "time_spent")
+
+    def post(self, request: HttpRequest, number: str) -> HttpResponse:
+        ticket = self.ticket()
+        user: Any = request.user
+        form = MessageForm(request.POST, staff=can(user, ADD_INTERNAL_NOTE, ticket))
+        if not form.is_valid():
+            return self.invalid(form, ticket)
+        data = form.cleaned_data
+        add = add_public_reply if data["kind"] == MessageKind.PUBLIC else add_internal_note
+        add(
+            ticket,
+            user,
+            data["body"],
+            data.get("time_spent"),
+            expected_version=data["version"],
+            request=request,
+        )
+        if data["kind"] == MessageKind.PUBLIC:
+            messages.success(request, _("Respuesta enviada"))
+        else:
+            messages.success(request, _("Nota interna guardada"))
+        return redirect("tickets:detail", number=ticket.number)
+
+
+class TicketClassificationView(_RecordActionView):
+    """TKT-02: impact and urgency; the priority follows unless it is forced."""
+
+    form_key = "classification"
+    draft_fields = ("impact", "urgency")
+
+    def post(self, request: HttpRequest, number: str) -> HttpResponse:
+        ticket = self.ticket()
+        form = ClassificationForm(request.POST)
+        if not form.is_valid():
+            return self.invalid(form, ticket)
+        data = form.cleaned_data
+        updated = update_classification(
+            ticket,
+            data["impact"],
+            data["urgency"],
+            request.user,  # type: ignore[arg-type]
+            expected_version=data["version"],
+            request=request,
+        )
+        messages.success(
+            request,
+            _("Clasificación guardada. Prioridad: %(priority)s")
+            % {"priority": updated.get_priority_display()},
+        )
+        return redirect("tickets:detail", number=ticket.number)
+
+
+class TicketForcePriorityView(_RecordActionView):
+    """TKT-02: forced priority with justification (Coordinador and Administrador)."""
+
+    form_key = "priority"
+    draft_fields = ("priority", "justification")
+
+    def post(self, request: HttpRequest, number: str) -> HttpResponse:
+        ticket = self.ticket()
+        ensure_can(request.user, FORCE_PRIORITY, ticket)
+        form = ForcePriorityForm(request.POST)
+        if not form.is_valid():
+            return self.invalid(form, ticket)
+        data = form.cleaned_data
+        force_priority(
+            ticket,
+            data["priority"],
+            data["justification"],
+            request.user,  # type: ignore[arg-type]
+            expected_version=data["version"],
+            request=request,
+        )
+        messages.success(request, _("Prioridad forzada"))
+        return redirect("tickets:detail", number=ticket.number)
+
+
+class TicketStatusView(_RecordActionView):
+    """TKT-06: one of the transitions the user may make from the record."""
+
+    form_key = "status"
+    draft_fields = ("to_status", "reason", "category", "closure_code", "resolution_note")
+
+    def post(self, request: HttpRequest, number: str) -> HttpResponse:
+        ticket = self.ticket()
+        user: Any = request.user
+        targets = allowed_manual_transitions(user, ticket)
+        if not targets:
+            raise PermissionDenied
+        form = StatusChangeForm(request.POST, ticket=ticket, targets=targets)
+        if not form.is_valid():
+            return self.invalid(form, ticket)
+        data = form.cleaned_data
+        changed = change_status(
+            ticket,
+            data["to_status"],
+            user,
+            expected_version=data["version"],
+            reason=data["reason"],
+            category=data["category"],
+            closure_code=data["closure_code"],
+            resolution_note=data["resolution_note"],
+            request=request,
+        )
+        label = changed.get_status_display()
+        messages.success(request, _("Estado cambiado a %(status)s") % {"status": label})
+        return redirect("tickets:detail", number=changed.number)
+
+
+ticket_message = TicketMessageView.as_view()
+ticket_classification = TicketClassificationView.as_view()
+ticket_force_priority = TicketForcePriorityView.as_view()
+ticket_status = TicketStatusView.as_view()
 
 
 # --- Take, assign and escalate (TKT-03) -----------------------------------------------------

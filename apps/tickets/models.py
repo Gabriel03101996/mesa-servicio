@@ -1,5 +1,5 @@
-"""Ticket, its status and assignment history and the yearly number sequences
-(TKT-01, TKT-03, TKT-06; spec 8.2).
+"""Ticket, its status and assignment history, its thread and field events, and the yearly
+number sequences (TKT-01, TKT-02, TKT-03, TKT-04, TKT-06; spec 8.2).
 
 ``contract`` (CON-02) and ``csat_score`` (TKT-10) arrive in later tasks. ``search_vector`` is
 filled by a PostgreSQL trigger (spec 8.3, migration 0002), never by Python.
@@ -430,3 +430,173 @@ class SavedFilter(BaseModel):
 
     def __str__(self) -> str:
         return self.name
+
+
+# --- Thread and timeline (TKT-04, TKT-02) ----------------------------------------------------
+
+
+class MessageKind(models.TextChoices):
+    """TKT-04: a public reply goes to the requester by email; an internal note never does."""
+
+    PUBLIC = "public", _("Respuesta pública")
+    INTERNAL = "internal", _("Nota interna")
+
+
+def _append_only_message() -> NoReturn:
+    raise PermissionDenied("TicketMessage es solo de inserción.")
+
+
+class TicketMessage(models.Model):
+    """One message of a ticket's thread (TKT-04). Insert-only except ``sent_at``.
+
+    Deviation from spec 8.2 (``TicketComment``) asked by task T46: the author is always a
+    ``User`` (``author_contact`` and ``inbound_email`` arrive with MAIL-03), the body is
+    plain text shown escaped with its line breaks, and there is no "sistema" kind (state
+    and field changes are ``TicketStatusChange`` and ``TicketEvent``). The Message-ID of
+    the outgoing email lives here because ``OutboundEmail`` belongs to mailintake, which
+    tickets may not import (spec 7.3 rule 4); it prepares the threading of MAIL-03.
+    """
+
+    ticket = models.ForeignKey(
+        Ticket, verbose_name=_("ticket"), on_delete=models.PROTECT, related_name="messages"
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("autor"),
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+    kind = models.CharField(_("tipo"), max_length=10, choices=MessageKind.choices)
+    body = models.TextField(_("mensaje"))
+    time_spent_minutes = models.PositiveIntegerField(
+        _("tiempo dedicado (minutos)"), null=True, blank=True
+    )
+    created_at = models.DateTimeField(_("fecha"), default=timezone.now)
+    email_message_id = models.CharField(_("Message-ID del correo"), max_length=255, blank=True)
+    sent_at = models.DateTimeField(_("enviado el"), null=True, blank=True)
+
+    class Meta:
+        verbose_name = _("mensaje del ticket")
+        verbose_name_plural = _("mensajes del ticket")
+        ordering = ("created_at", "id")
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.CheckConstraint(
+                condition=Q(kind__in=MessageKind.values), name="tickets_message_kind_valid"
+            ),
+            models.CheckConstraint(condition=~Q(body=""), name="tickets_message_body_not_empty"),
+            models.CheckConstraint(
+                condition=Q(time_spent_minutes__isnull=True) | Q(time_spent_minutes__gt=0),
+                name="tickets_message_time_spent_positive",
+            ),
+            models.CheckConstraint(
+                condition=~Q(kind=MessageKind.INTERNAL)
+                | (Q(email_message_id="") & Q(sent_at__isnull=True)),
+                name="tickets_message_internal_never_emailed",
+            ),
+            models.CheckConstraint(
+                condition=Q(sent_at__isnull=True) | ~Q(email_message_id=""),
+                name="tickets_message_sent_requires_message_id",
+            ),
+            models.UniqueConstraint(
+                fields=["email_message_id"],
+                condition=~Q(email_message_id=""),
+                name="tickets_message_email_id_uniq",
+            ),
+        ]
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(fields=["ticket", "created_at"], name="tickets_msg_ticket_at_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_kind_display()} · {self.ticket_id}"
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        if not self._state.adding and set(kwargs.get("update_fields") or ()) != {"sent_at"}:
+            _append_only_message()
+        super().save(*args, **kwargs)
+
+    def delete(self, *args: Any, **kwargs: Any) -> NoReturn:
+        _append_only_message()
+
+    @property
+    def is_internal(self) -> bool:
+        return self.kind == MessageKind.INTERNAL
+
+
+class EventKind(models.TextChoices):
+    FIELD_CHANGED = "field_changed", _("Cambio de campo")
+    PRIORITY_FORCED = "priority_forced", _("Prioridad forzada")
+
+
+class EventField(models.TextChoices):
+    """Ticket fields whose changes the timeline shows (TKT-04, TKT-02)."""
+
+    IMPACT = "impact", _("Impacto")
+    URGENCY = "urgency", _("Urgencia")
+    PRIORITY = "priority", _("Prioridad")
+    CATEGORY = "category", _("Categoría")
+    CLOSURE_CODE = "closure_code", _("Código de cierre")
+
+
+def _append_only_event() -> NoReturn:
+    raise PermissionDenied("TicketEvent es solo de inserción.")
+
+
+class TicketEvent(models.Model):
+    """One change of a ticket field, written only by the services (TKT-04). Insert-only.
+
+    States stay in ``TicketStatusChange`` and assignments in ``TicketAssignment``; the
+    timeline joins the three. Values are stored as text (choice codes or primary keys).
+    ``is_internal`` hides the event from Solicitante and Consulta (all field events are
+    internal in T46). ``by`` is empty when the system made the change.
+    """
+
+    ticket = models.ForeignKey(
+        Ticket, verbose_name=_("ticket"), on_delete=models.PROTECT, related_name="events"
+    )
+    kind = models.CharField(_("tipo"), max_length=20, choices=EventKind.choices)
+    field = models.CharField(_("campo"), max_length=20, choices=EventField.choices)
+    old_value = models.CharField(_("valor anterior"), max_length=255, blank=True)
+    new_value = models.CharField(_("valor nuevo"), max_length=255, blank=True)
+    reason = models.TextField(_("justificación"), blank=True)
+    is_internal = models.BooleanField(_("interno"), default=True)
+    by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("realizado por"),
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+        help_text=_("Vacío cuando el cambio lo hace el sistema."),
+    )
+    at = models.DateTimeField(_("fecha"), default=timezone.now)
+
+    class Meta:
+        verbose_name = _("evento del ticket")
+        verbose_name_plural = _("eventos del ticket")
+        ordering = ("at", "id")
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.CheckConstraint(
+                condition=Q(kind__in=EventKind.values) & Q(field__in=EventField.values),
+                name="tickets_event_kind_field_valid",
+            ),
+            models.CheckConstraint(
+                condition=~Q(kind=EventKind.PRIORITY_FORCED)
+                | (Q(field=EventField.PRIORITY) & ~Q(reason="")),
+                name="tickets_event_forced_requires_reason",
+            ),
+        ]
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(fields=["ticket", "at"], name="tickets_event_ticket_at_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_field_display()} · {self.ticket_id}"
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        if not self._state.adding:
+            _append_only_event()
+        super().save(*args, **kwargs)
+
+    def delete(self, *args: Any, **kwargs: Any) -> NoReturn:
+        _append_only_event()

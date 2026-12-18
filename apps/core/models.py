@@ -77,6 +77,14 @@ class AuditAction(models.TextChoices):
     TICKET_ASSIGNED = "ticket_assigned", _("Asignación de ticket")
     TICKET_ESCALATED = "ticket_escalated", _("Escalamiento de ticket")
     TICKET_RELEASED = "ticket_released", _("Liberación de ticket de usuario desactivado")
+    TICKET_PUBLIC_REPLY = "ticket_public_reply", _("Respuesta pública en ticket")
+    TICKET_INTERNAL_NOTE = "ticket_internal_note", _("Nota interna en ticket")
+    TICKET_STATUS_CHANGED = "ticket_status_changed", _("Cambio de estado de ticket")
+    TICKET_PRIORITY_FORCED = "ticket_priority_forced", _("Prioridad de ticket forzada")
+    TICKET_CLASSIFICATION_CHANGED = (
+        "ticket_classification_changed",
+        _("Cambio de impacto o urgencia de ticket"),
+    )
 
 
 def _append_only() -> NoReturn:

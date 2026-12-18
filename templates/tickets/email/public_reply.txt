@@ -1,0 +1,10 @@
+{% load i18n %}{% autoescape off %}{% blocktrans with name=requester.name %}Hola, {{ name }}:{% endblocktrans %}
+
+{% blocktrans with author=message.author.full_name|default:message.author.email number=ticket.number %}{{ author }} respondió en su ticket {{ number }}:{% endblocktrans %}
+
+{{ message.body }}
+
+{% trans "Puede ver el ticket en:" %} {{ ticket_url }}
+
+{% trans "Mesa de servicio" %}
+{% endautoescape %}

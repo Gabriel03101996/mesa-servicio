@@ -1,5 +1,5 @@
-"""Forms of the new ticket screen, the ticket list and the assignment panel
-(TKT-01, TKT-02, TKT-03, TKT-08; spec 6.4).
+"""Forms of the new ticket screen, the ticket list, the assignment panel and the record's
+actions (TKT-01, TKT-02, TKT-03, TKT-04, TKT-06, TKT-08; spec 6.4).
 
 Forms only validate input; ``apps.tickets.services`` creates the ticket. The category
 cascade (servicio -> categoría -> subcategoría) is filtered by the submitted parent, so
@@ -16,18 +16,33 @@ from django.db.models import QuerySet
 from django.utils.translation import gettext_lazy as _
 
 from apps.accounts.models import Contact, User
-from apps.catalog.models import Category, Impact, Priority, Service, TicketType, Urgency
+from apps.catalog.models import (
+    Category,
+    ClosureCode,
+    ClosureScope,
+    ClosureUsage,
+    Impact,
+    Priority,
+    Service,
+    TicketType,
+    Urgency,
+)
 from apps.contracts.models import Entity
 from apps.contracts.selectors import active_entities
 from apps.staff.models import LINKABLE_ROLES, SupportGroup
-from apps.tickets.models import Channel, Ticket, TicketStatus
+from apps.tickets.models import Channel, MessageKind, Ticket, TicketStatus
 from apps.tickets.selectors import (
     TicketFilters,
     assignable_agents,
     assignment_groups,
     escalation_groups,
 )
-from apps.tickets.services import FILTER_NAME_MAX_LENGTH, MANUAL_CHANNELS, NewContact
+from apps.tickets.services import (
+    FILTER_NAME_MAX_LENGTH,
+    MANUAL_CHANNELS,
+    MESSAGE_MAX_LENGTH,
+    NewContact,
+)
 
 SELECT = {"class": "form-select"}
 TEXT = {"class": "form-control"}
@@ -434,3 +449,136 @@ class EscalateForm(AssignForm):
 
     def initial_group(self, ticket: Ticket, groups: QuerySet[SupportGroup]) -> SupportGroup | None:
         return None
+
+
+# --- Record actions (TKT-04, TKT-02, TKT-06) --------------------------------------------------
+
+
+class MessageForm(forms.Form):
+    """TKT-04: reply box. The staff choose "Respuesta pública" or "Nota interna" (internal
+    by default) and may log minutes; a Solicitante only writes public replies."""
+
+    kind = forms.ChoiceField(
+        label=_("Tipo de mensaje"),
+        choices=MessageKind.choices,
+        initial=MessageKind.INTERNAL,
+        widget=forms.RadioSelect,
+    )
+    body = forms.CharField(
+        label=_("Mensaje"),
+        max_length=MESSAGE_MAX_LENGTH,
+        widget=forms.Textarea(attrs={**TEXT, "rows": 5}),
+    )
+    time_spent = forms.IntegerField(
+        label=_("Tiempo dedicado (minutos)"),
+        min_value=1,
+        max_value=10_000,
+        required=False,
+        widget=forms.NumberInput(attrs={**TEXT, "inputmode": "numeric"}),
+    )
+    version = _version_field()
+
+    def __init__(self, *args: Any, staff: bool, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.staff = staff
+        if not staff:
+            kind = cast(forms.ChoiceField, self.fields["kind"])
+            kind.choices = [(MessageKind.PUBLIC.value, MessageKind.PUBLIC.label)]
+            kind.initial = MessageKind.PUBLIC
+            kind.widget = forms.HiddenInput()
+            del self.fields["time_spent"]
+
+
+class ClassificationForm(forms.Form):
+    """TKT-02: impact and urgency of an open ticket."""
+
+    impact = forms.ChoiceField(
+        label=_("Impacto"), choices=Impact.choices, widget=forms.Select(attrs=SELECT)
+    )
+    urgency = forms.ChoiceField(
+        label=_("Urgencia"), choices=Urgency.choices, widget=forms.Select(attrs=SELECT)
+    )
+    version = _version_field()
+
+
+class ForcePriorityForm(forms.Form):
+    """TKT-02: Coordinador and Administrador force the priority with a justification."""
+
+    priority = forms.ChoiceField(
+        label=_("Prioridad"), choices=Priority.choices, widget=forms.Select(attrs=SELECT)
+    )
+    justification = forms.CharField(
+        label=_("Justificación"),
+        max_length=2000,
+        widget=forms.Textarea(attrs={**TEXT, "rows": 3}),
+    )
+    version = _version_field()
+
+
+def closure_codes(usage: ClosureUsage, ticket: Ticket) -> QuerySet[ClosureCode]:
+    """Active closure codes of ``usage`` valid for the ticket's ITIL class (spec 2.5)."""
+    return ClosureCode.objects.filter(
+        is_active=True,
+        usage=usage,
+        applies_to__in=(ClosureScope.BOTH, ticket.ticket_type.itil_class),
+    ).order_by("name")
+
+
+def resolution_categories() -> QuerySet[Category]:
+    """Active categories and subcategories of active services, by path."""
+    return (
+        Category.objects.filter(is_active=True, service__is_active=True)
+        .select_related("service", "parent")
+        .order_by("service__name", "parent__name", "name")
+    )
+
+
+class StatusChangeForm(forms.Form):
+    """TKT-06: one manual transition with the data it may need. The workflow decides what
+    each target requires (reason, category, closure code, solution note)."""
+
+    to_status = forms.ChoiceField(label=_("Nuevo estado"), widget=forms.HiddenInput)
+    reason = forms.CharField(
+        label=_("Motivo"),
+        max_length=2000,
+        required=False,
+        widget=forms.Textarea(attrs={**TEXT, "rows": 3}),
+    )
+    category = forms.ModelChoiceField(
+        label=_("Categoría"),
+        queryset=Category.objects.none(),
+        required=False,
+        empty_label=_("Seleccione…"),
+        widget=forms.Select(attrs=SELECT),
+    )
+    closure_code = forms.ModelChoiceField(
+        label=_("Código de cierre"),
+        queryset=ClosureCode.objects.none(),
+        required=False,
+        empty_label=_("Seleccione…"),
+        widget=forms.Select(attrs=SELECT),
+    )
+    resolution_note = forms.CharField(
+        label=_("Nota de solución"),
+        max_length=MESSAGE_MAX_LENGTH,
+        required=False,
+        help_text=_("La verá el solicitante y se le envía por correo."),
+        widget=forms.Textarea(attrs={**TEXT, "rows": 4}),
+    )
+    version = _version_field()
+
+    def __init__(
+        self, *args: Any, ticket: Ticket, targets: list[TicketStatus], **kwargs: Any
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self.initial.setdefault("version", ticket.version)
+        self.initial.setdefault("category", ticket.category_id)
+        cast(forms.ChoiceField, self.fields["to_status"]).choices = [
+            (target.value, target.label) for target in targets
+        ]
+        cast(forms.ModelChoiceField, self.fields["category"]).queryset = resolution_categories()
+        target = self.data.get("to_status") if self.is_bound else None
+        usage = ClosureUsage.CANCEL if target == TicketStatus.CANCELLED else ClosureUsage.RESOLVE
+        cast(forms.ModelChoiceField, self.fields["closure_code"]).queryset = closure_codes(
+            usage, ticket
+        )

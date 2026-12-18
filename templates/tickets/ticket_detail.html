@@ -2,7 +2,6 @@
 {% load i18n %}
 {% block title %}{{ ticket.number }} · {{ block.super }}{% endblock %}
 {% block content %}
-{# TKT-02, TKT-07: record; TKT-03: assignment panel. The thread and the reply box arrive with TKT-04. #}
 <div class="mb-3">
   <p class="text-body-secondary mb-1">{{ ticket.number }} · {{ ticket.ticket_type.name }}</p>
   <h1 class="sd-page-title mb-0">{{ ticket.subject }}</h1>
@@ -15,68 +14,22 @@
       <div>{{ ticket.description|linebreaksbr|default:"—" }}</div>
     </section>
 
-    <section class="mb-4" aria-labelledby="historial">
-      <h2 id="historial" class="sd-block-title">{% trans "Historial de estados" %}</h2>
-      <div class="table-responsive">
-        <table class="table align-middle">
-          <thead>
-            <tr>
-              <th scope="col">{% trans "Fecha" %}</th>
-              <th scope="col">{% trans "Cambio" %}</th>
-              <th scope="col">{% trans "Por" %}</th>
-              <th scope="col">{% trans "Motivo" %}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for change in history %}
-            <tr data-status-change>
-              <td>{{ change.changed_at|date:"d/m/Y H:i" }}</td>
-              <td>{% if change.from_status %}{{ change.get_from_status_display }} → {% else %}{% trans "Creación" %} → {% endif %}{{ change.get_to_status_display }}</td>
-              <td>{% if change.changed_by %}{{ change.changed_by.full_name|default:change.changed_by.email }}{% else %}{% trans "Sistema" %}{% endif %}</td>
-              <td>{{ change.reason|default:"—" }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
+    <section class="mb-4" aria-labelledby="linea-tiempo">
+      <h2 id="linea-tiempo" class="sd-block-title">{% trans "Línea de tiempo" %}</h2>
+      {% include "tickets/_timeline.html" %}
     </section>
 
-    <section class="mb-4" aria-labelledby="historial-asignaciones">
-      <h2 id="historial-asignaciones" class="sd-block-title">{% trans "Historial de asignaciones" %}</h2>
-      {% if assignments %}
-      <div class="table-responsive">
-        <table class="table align-middle">
-          <thead>
-            <tr>
-              <th scope="col">{% trans "Fecha" %}</th>
-              <th scope="col">{% trans "Acción" %}</th>
-              <th scope="col">{% trans "Grupo" %}</th>
-              <th scope="col">{% trans "Agente" %}</th>
-              <th scope="col">{% trans "Por" %}</th>
-              <th scope="col">{% trans "Motivo" %}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for item in assignments %}
-            <tr data-assignment>
-              <td>{{ item.at|date:"d/m/Y H:i" }}</td>
-              <td>{{ item.get_kind_display }}</td>
-              <td>{{ item.from_group.name|default:"—" }} → {{ item.to_group.name|default:"—" }}</td>
-              <td>{{ item.from_user.full_name|default:"—" }} → {{ item.to_user.full_name|default:_("Sin agente") }}</td>
-              <td>{% if item.by %}{{ item.by.full_name|default:item.by.email }}{% else %}{% trans "Sistema" %}{% endif %}</td>
-              <td>{{ item.reason|default:"—" }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% else %}
-      <p class="text-body-secondary">{% trans "El ticket aún no ha cambiado de grupo ni de agente." %}</p>
-      {% endif %}
+    {% if message_form %}
+    <section class="mb-4" aria-labelledby="responder">
+      <h2 id="responder" class="sd-block-title">{% trans "Responder" %}</h2>
+      {% include "tickets/_reply_box.html" %}
     </section>
+    {% endif %}
   </div>
 
   <div class="col-lg-4">
+    {% if transitions %}{% include "tickets/_status_panel.html" %}{% endif %}
+    {% if classification_form or force_form %}{% include "tickets/_classification_panel.html" %}{% endif %}
     <section class="mb-4 card" aria-labelledby="panel-asignacion" data-panel="assignment">
       <div class="card-body">
         <h2 id="panel-asignacion" class="sd-block-title">{% trans "Asignación" %}</h2>
@@ -161,7 +114,7 @@
         <dt class="col-5">{% trans "Estado" %}</dt>
         <dd class="col-7" data-field="status">{{ ticket.get_status_display }}</dd>
         <dt class="col-5">{% trans "Prioridad" %}</dt>
-        <dd class="col-7" data-field="priority">{% include "components/priority_badge.html" with level=ticket.priority|slice:"1:" only %}</dd>
+        <dd class="col-7" data-field="priority">{% include "components/priority_badge.html" with level=ticket.priority|slice:"1:" only %}{% if ticket.priority_overridden %} <span class="badge text-bg-secondary"><i class="bi bi-pin-angle-fill" aria-hidden="true"></i> {% trans "Forzada" %}</span>{% endif %}</dd>
         <dt class="col-5">{% trans "Impacto / urgencia" %}</dt>
         <dd class="col-7">{{ ticket.get_impact_display }} / {{ ticket.get_urgency_display }}</dd>
         <dt class="col-5">{% trans "Primera respuesta" %}</dt>

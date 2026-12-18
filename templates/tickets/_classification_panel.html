@@ -1,0 +1,34 @@
+{% load i18n %}<section class="mb-4 card" aria-labelledby="panel-prioridad" data-panel="priority">
+  <div class="card-body">
+    <h2 id="panel-prioridad" class="sd-block-title">{% trans "Prioridad" %}</h2>
+    <p class="mb-3">{% include "components/priority_badge.html" with level=ticket.priority|slice:"1:" only %}{% if ticket.priority_overridden %} <span class="badge text-bg-secondary" data-forced><i class="bi bi-pin-angle-fill" aria-hidden="true"></i> {% trans "Forzada" %}</span>{% endif %}</p>
+    <div class="d-flex flex-wrap gap-2">
+      {% if classification_form %}
+      <button type="button" class="btn btn-outline-primary" data-action="classify" data-bs-toggle="collapse" data-bs-target="#form-clasificacion" aria-expanded="{% if open_form == 'classification' %}true{% else %}false{% endif %}" aria-controls="form-clasificacion">{% trans "Editar impacto y urgencia" %}</button>
+      {% endif %}
+      {% if force_form %}
+      <button type="button" class="btn btn-outline-primary" data-action="force-priority" data-bs-toggle="collapse" data-bs-target="#form-prioridad" aria-expanded="{% if open_form == 'priority' %}true{% else %}false{% endif %}" aria-controls="form-prioridad">{% trans "Forzar prioridad" %}</button>
+      {% endif %}
+    </div>
+
+    {% if classification_form %}
+    <form id="form-clasificacion" class="collapse mt-3{% if open_form == 'classification' %} show{% endif %}" method="post" action="{% url 'tickets:classification' ticket.number %}" data-form="classification">
+      {% csrf_token %}{{ classification_form.version }}
+      <div class="mb-2"><label class="form-label" for="{{ classification_form.impact.id_for_label }}">{{ classification_form.impact.label }}</label>{{ classification_form.impact }}</div>
+      <div class="mb-2"><label class="form-label" for="{{ classification_form.urgency.id_for_label }}">{{ classification_form.urgency.label }}</label>{{ classification_form.urgency }}</div>
+      {% if ticket.priority_overridden %}<p class="form-text">{% trans "La prioridad está forzada: no cambia con el impacto ni la urgencia." %}</p>{% endif %}
+      <button type="submit" class="btn btn-primary">{% trans "Guardar clasificación" %}</button>
+    </form>
+    {% endif %}
+
+    {% if force_form %}
+    <form id="form-prioridad" class="collapse mt-3{% if open_form == 'priority' %} show{% endif %}" method="post" action="{% url 'tickets:force_priority' ticket.number %}" data-form="force-priority">
+      {% csrf_token %}{{ force_form.version }}
+      <div class="mb-2"><label class="form-label" for="{{ force_form.priority.id_for_label }}">{{ force_form.priority.label }}</label>{{ force_form.priority }}</div>
+      <div class="mb-2"><label class="form-label" for="{{ force_form.justification.id_for_label }}">{{ force_form.justification.label }}</label>{{ force_form.justification }}</div>
+      <p class="form-text">{% trans "Los vencimientos del SLA se recalculan desde la creación del ticket." %}</p>
+      <button type="submit" class="btn btn-primary">{% trans "Forzar prioridad" %}</button>
+    </form>
+    {% endif %}
+  </div>
+</section>

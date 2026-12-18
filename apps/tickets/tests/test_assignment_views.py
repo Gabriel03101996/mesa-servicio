@@ -174,7 +174,8 @@ def test_tkt03_assignment_history_is_shown(desk: Desk, client: Client) -> None:
         },
     )
     page = detail(client, ticket)
-    assert "Historial de asignaciones" in page
+    assert "Línea de tiempo" in page
+    assert "data-assignment" in page
     assert "Escalar" in page
     assert "Falla de la aplicación" in page
     assert "Elena Experta" in page

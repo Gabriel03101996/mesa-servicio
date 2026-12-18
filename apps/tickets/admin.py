@@ -1,4 +1,5 @@
-"""Read-only admin for tickets, their status history and assignments (TKT-06, TKT-03).
+"""Read-only admin for tickets, their status history, assignments, thread and field events
+(TKT-06, TKT-03, TKT-04).
 
 Tickets change only through ``apps.tickets.workflow`` and the services (spec 7.3 rule 3),
 so the admin can neither add, edit nor delete them.
@@ -11,7 +12,13 @@ from typing import Any
 from django.contrib import admin
 from django.http import HttpRequest
 
-from apps.tickets.models import Ticket, TicketAssignment, TicketStatusChange
+from apps.tickets.models import (
+    Ticket,
+    TicketAssignment,
+    TicketEvent,
+    TicketMessage,
+    TicketStatusChange,
+)
 
 
 class ReadOnlyMixin:
@@ -76,4 +83,22 @@ class TicketAssignmentAdmin(ReadOnlyMixin, admin.ModelAdmin):
     list_filter = ("kind",)
     search_fields = ("ticket__number",)
     list_select_related = ("ticket", "from_group", "to_group", "from_user", "to_user", "by")
+    date_hierarchy = "at"
+
+
+@admin.register(TicketMessage)
+class TicketMessageAdmin(ReadOnlyMixin, admin.ModelAdmin):
+    list_display = ("ticket", "kind", "author", "created_at", "time_spent_minutes", "sent_at")
+    list_filter = ("kind",)
+    search_fields = ("ticket__number",)
+    list_select_related = ("ticket", "author")
+    date_hierarchy = "created_at"
+
+
+@admin.register(TicketEvent)
+class TicketEventAdmin(ReadOnlyMixin, admin.ModelAdmin):
+    list_display = ("ticket", "kind", "field", "old_value", "new_value", "by", "at")
+    list_filter = ("kind", "field")
+    search_fields = ("ticket__number",)
+    list_select_related = ("ticket", "by")
     date_hierarchy = "at"

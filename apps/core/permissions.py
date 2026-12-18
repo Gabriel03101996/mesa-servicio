@@ -54,7 +54,13 @@ _ITIL_MODELS = (
     "catalog.numberingpolicy",
 )
 # Read-only in the admin: tickets change only through apps.tickets.workflow (spec 7.3-3).
-_TICKET_MODELS = ("tickets.ticket", "tickets.ticketstatuschange", "tickets.ticketassignment")
+_TICKET_MODELS = (
+    "tickets.ticket",
+    "tickets.ticketstatuschange",
+    "tickets.ticketassignment",
+    "tickets.ticketmessage",
+    "tickets.ticketevent",
+)
 _FULL = ("add", "change", "view")
 _READ_EDIT = ("change", "view")
 _READ = ("view",)

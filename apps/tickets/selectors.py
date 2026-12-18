@@ -24,7 +24,16 @@ from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
 from apps.accounts.models import User
-from apps.catalog.models import Category, ItilClass, Priority, SLATarget, TicketType
+from apps.catalog.models import (
+    Category,
+    ClosureCode,
+    Impact,
+    ItilClass,
+    Priority,
+    SLATarget,
+    TicketType,
+    Urgency,
+)
 from apps.catalog.selectors import (
     calculate_priority,
     default_sla_targets,
@@ -32,15 +41,25 @@ from apps.catalog.selectors import (
     get_sla_target,
 )
 from apps.core.business_time import WorkSchedule, business_minutes_between
-from apps.core.permissions import Role, UserLike, has_role, is_active_superuser, is_active_user
+from apps.core.permissions import (
+    Role,
+    UserLike,
+    can,
+    has_role,
+    is_active_superuser,
+    is_active_user,
+)
 from apps.staff.models import SupportGroup, SupportLevel
 from apps.staff.selectors import available_members
 from apps.tickets.models import (
     FINAL_STATUSES,
     OPEN_STATUSES,
+    EventField,
+    MessageKind,
     SavedFilter,
     Ticket,
     TicketAssignment,
+    TicketEvent,
     TicketStatus,
     TicketStatusChange,
 )
@@ -98,6 +117,92 @@ def get_visible_ticket(user: UserLike, number: str) -> Ticket:
 def ticket_status_history(ticket: Ticket) -> QuerySet[TicketStatusChange]:
     """State changes of ``ticket`` in chronological order (spec 8.2)."""
     return ticket.status_changes.select_related("changed_by").order_by("changed_at", "id")
+
+
+# --- Timeline (TKT-04) ------------------------------------------------------------------------
+
+TimelineKind = Literal["message", "event", "status", "assignment"]
+# Rule of apps.tickets.rules (which imports this module): internal notes and events.
+VIEW_INTERNAL_ACTION = "tickets.view_internal"
+# Same instant: the state change first, then what it brought (events, messages).
+_SOURCE_ORDER: dict[str, int] = {"status": 0, "assignment": 1, "event": 2, "message": 3}
+
+
+@dataclass(frozen=True)
+class TimelineItem:
+    """One entry of the record's timeline: ``obj`` is a TicketMessage, TicketEvent,
+    TicketStatusChange or TicketAssignment, according to ``kind``. Field events carry their
+    readable values in ``old_label`` and ``new_label``."""
+
+    kind: TimelineKind
+    at: dt.datetime
+    obj: models.Model
+    old_label: str = ""
+    new_label: str = ""
+
+    @property
+    def is_internal(self) -> bool:
+        return self.kind == "assignment" or bool(getattr(self.obj, "is_internal", False))
+
+
+_CHOICE_FIELDS: dict[str, type[models.TextChoices]] = {
+    EventField.IMPACT: Impact,
+    EventField.URGENCY: Urgency,
+    EventField.PRIORITY: Priority,
+}
+
+
+def _event_labels(events: list[TicketEvent]) -> dict[tuple[str, str], str]:
+    """Readable values of field events: choice labels, and category and closure code names
+    in one query each."""
+    labels: dict[tuple[str, str], str] = {}
+    related: dict[str, set[str]] = {EventField.CATEGORY: set(), EventField.CLOSURE_CODE: set()}
+    for event in events:
+        for value in (event.old_value, event.new_value):
+            if event.field in _CHOICE_FIELDS:
+                choices = _CHOICE_FIELDS[event.field]
+                label = str(choices(value).label) if value in choices.values else value
+                labels[(event.field, value)] = label
+            elif value.isdigit():
+                related[event.field].add(value)
+    for category in Category.objects.filter(pk__in=related[EventField.CATEGORY]):
+        labels[(EventField.CATEGORY, str(category.pk))] = str(category)
+    for code in ClosureCode.objects.filter(pk__in=related[EventField.CLOSURE_CODE]):
+        labels[(EventField.CLOSURE_CODE, str(code.pk))] = code.name
+    return labels
+
+
+def ticket_timeline(user: UserLike, ticket: Ticket) -> list[TimelineItem]:
+    """Messages, field events, state changes and assignments of ``ticket`` in chronological
+    order (TKT-04).
+
+    Without the ``tickets.view_internal`` permission (Solicitante, Consulta) internal notes,
+    internal events and assignments are filtered out in the queries, never in the template.
+    """
+    messages = ticket.messages.select_related("author")
+    events_qs = ticket.events.select_related("by")
+    assignments = ticket_assignment_history(ticket)
+    if not can(user, VIEW_INTERNAL_ACTION, ticket):
+        messages = messages.filter(kind=MessageKind.PUBLIC)
+        events_qs = events_qs.filter(is_internal=False)
+        assignments = assignments.none()
+    events = list(events_qs)
+    labels = _event_labels(events)
+    items = [TimelineItem("message", m.created_at, m) for m in messages]
+    items += [
+        TimelineItem(
+            "event",
+            e.at,
+            e,
+            labels.get((e.field, e.old_value), e.old_value) or "—",
+            labels.get((e.field, e.new_value), e.new_value) or "—",
+        )
+        for e in events
+    ]
+    items += [TimelineItem("status", c.changed_at, c) for c in ticket_status_history(ticket)]
+    items += [TimelineItem("assignment", a.at, a) for a in assignments]
+    items.sort(key=lambda item: (item.at, _SOURCE_ORDER[item.kind], item.obj.pk))
+    return items
 
 
 # --- Assignment (TKT-03, PER-02) ------------------------------------------------------------

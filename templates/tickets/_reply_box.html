@@ -1,0 +1,28 @@
+{% load i18n %}<form method="post" action="{% url 'tickets:message' ticket.number %}" class="card" data-form="message">
+  <div class="card-body">
+    {% csrf_token %}{{ message_form.version }}
+    {% if message_form.staff %}
+    <fieldset class="mb-3">
+      <legend class="form-label fs-6">{{ message_form.kind.label }}</legend>
+      <div class="btn-group" role="group">
+        {% for choice in message_form.kind %}
+        <input type="radio" class="btn-check" name="kind" id="{{ choice.id_for_label }}" value="{{ choice.data.value }}" autocomplete="off"{% if choice.data.selected %} checked{% endif %}>
+        <label class="btn btn-outline-{% if choice.data.value == 'internal' %}warning{% else %}primary{% endif %}" for="{{ choice.id_for_label }}">{% if choice.data.value == "internal" %}<i class="bi bi-lock-fill" aria-hidden="true"></i>{% else %}<i class="bi bi-envelope" aria-hidden="true"></i>{% endif %} {{ choice.choice_label }}</label>
+        {% endfor %}
+      </div>
+      <div class="form-text">{% trans "La respuesta pública se envía por correo al solicitante. La nota interna solo la ve el personal de soporte." %}</div>
+    </fieldset>
+    {% else %}{{ message_form.kind }}{% endif %}
+    <div class="mb-3">
+      <label class="form-label" for="{{ message_form.body.id_for_label }}">{% if message_form.staff %}{{ message_form.body.label }}{% else %}{% trans "Respuesta" %}{% endif %}</label>
+      {{ message_form.body }}
+    </div>
+    {% if message_form.time_spent %}
+    <div class="mb-3 col-sm-6">
+      <label class="form-label" for="{{ message_form.time_spent.id_for_label }}">{{ message_form.time_spent.label }} <span class="text-body-secondary">({% trans "opcional" %})</span></label>
+      {{ message_form.time_spent }}
+    </div>
+    {% endif %}
+    <button type="submit" class="btn btn-primary">{% if message_form.staff %}{% trans "Guardar" %}{% else %}{% trans "Responder" %}{% endif %}</button>
+  </div>
+</form>

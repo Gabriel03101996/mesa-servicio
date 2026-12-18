@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from apps.core.permissions import Role, UserLike, has_role, register_rule
-from apps.tickets.models import OPEN_STATUSES
+from apps.tickets.models import FINAL_STATUSES, OPEN_STATUSES
 from apps.tickets.selectors import is_group_member, visible_tickets
 
 CREATE_TICKET = "tickets.create_ticket"
@@ -18,6 +18,16 @@ CREATE_FOR_OTHERS = "tickets.create_for_others"
 TAKE_TICKET = "tickets.take"
 ASSIGN_TICKET = "tickets.assign"
 ESCALATE_TICKET = "tickets.escalate"
+# TKT-04: thread of the ticket.
+REPLY_PUBLIC = "tickets.reply_public"
+ADD_INTERNAL_NOTE = "tickets.add_internal_note"
+VIEW_INTERNAL = "tickets.view_internal"
+# TKT-02: impact and urgency (Agente up) and the forced priority (Coordinador up).
+EDIT_CLASSIFICATION = "tickets.edit_classification"
+FORCE_PRIORITY = "tickets.force_priority"
+# TKT-06 from the record: every manual transition, or only those of one's own tickets.
+CHANGE_ANY_STATUS = "tickets.change_any_status"
+CHANGE_OWN_STATUS = "tickets.change_own_status"
 
 STAFF_ROLES: tuple[Role, ...] = (Role.ADMINISTRADOR, Role.COORDINADOR, Role.AGENTE)
 MANAGER_ROLES: tuple[Role, ...] = (Role.ADMINISTRADOR, Role.COORDINADOR)
@@ -99,6 +109,63 @@ def can_escalate_ticket(user: UserLike, obj: Any = None) -> bool:
     )
 
 
+def _is_staff(user: UserLike) -> bool:
+    return has_role(user, *STAFF_ROLES)
+
+
+def can_reply_public(user: UserLike, obj: Any = None) -> bool:
+    """TKT-04: the support staff who see the ticket, and the Solicitante whose ticket it is
+    (its requester's Contact is theirs). Not on a closed or cancelled ticket (spec 2.5 rule 3).
+    Consulta only reads."""
+    if not (_is_staff(user) or has_role(user, Role.SOLICITANTE)):
+        return False
+    if obj is None:
+        return True
+    if obj.status in FINAL_STATUSES:
+        return False
+    if has_role(user, Role.SOLICITANTE):
+        return bool(obj.requester.user_id == user.pk)
+    return can_view_ticket(user, obj)
+
+
+def can_view_internal(user: UserLike, obj: Any = None) -> bool:
+    """TKT-04: internal notes and events are for the support staff only."""
+    return _is_staff(user)
+
+
+def can_add_internal_note(user: UserLike, obj: Any = None) -> bool:
+    """TKT-04: the support staff who see the ticket, while it is not closed or cancelled."""
+    if not _is_staff(user):
+        return False
+    return obj is None or (obj.status not in FINAL_STATUSES and can_view_ticket(user, obj))
+
+
+def can_edit_classification(user: UserLike, obj: Any = None) -> bool:
+    """TKT-02: impact and urgency of an open ticket the staff member sees."""
+    if not _is_staff(user):
+        return False
+    return obj is None or (_is_open(obj) and can_view_ticket(user, obj))
+
+
+def can_force_priority(user: UserLike, obj: Any = None) -> bool:
+    """TKT-02: only Coordinador and Administrador force the priority of an open ticket."""
+    if not has_role(user, *MANAGER_ROLES):
+        return False
+    return obj is None or _is_open(obj)
+
+
+def can_change_any_status(user: UserLike, obj: Any = None) -> bool:
+    """TKT-06 (T46): Coordinador and Administrador make every manual transition."""
+    return has_role(user, *MANAGER_ROLES)
+
+
+def can_change_own_status(user: UserLike, obj: Any = None) -> bool:
+    """TKT-06 (T46): an Agente works the tickets assigned to them (no cancelling)."""
+    if not has_role(user, Role.AGENTE):
+        return False
+    return obj is None or obj.assignee_id == user.pk
+
+
 def register_rules() -> None:
     register_rule(CREATE_TICKET, can_create_ticket)
     register_rule(CREATE_FOR_OTHERS, can_create_for_others)
@@ -107,3 +174,10 @@ def register_rules() -> None:
     register_rule(TAKE_TICKET, can_take_ticket)
     register_rule(ASSIGN_TICKET, can_assign_ticket)
     register_rule(ESCALATE_TICKET, can_escalate_ticket)
+    register_rule(REPLY_PUBLIC, can_reply_public)
+    register_rule(VIEW_INTERNAL, can_view_internal)
+    register_rule(ADD_INTERNAL_NOTE, can_add_internal_note)
+    register_rule(EDIT_CLASSIFICATION, can_edit_classification)
+    register_rule(FORCE_PRIORITY, can_force_priority)
+    register_rule(CHANGE_ANY_STATUS, can_change_any_status)
+    register_rule(CHANGE_OWN_STATUS, can_change_own_status)
