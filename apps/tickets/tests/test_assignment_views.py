@@ -218,3 +218,51 @@ def test_tkt03_agent_cannot_post_escalation_to_lower_group(desk: Desk, client: C
         {"to_group": desk.n1.pk, "reason": "Devolver", "version": escalated.version},
     )
     assert fresh(ticket).group == desk.n2  # N1 is not offered to an N2 agent
+
+
+# --- Where the user lands after the action (T45) --------------------------------------------
+
+
+def test_tkt03_agent_escalating_away_lands_on_list_with_message(desk: Desk, client: Client) -> None:
+    """TKT-03 (T45): the N1 agent escalates to N2 without agent and no longer sees the
+    ticket, so they go to the list instead of a 404 record."""
+    ticket = desk.new_ticket()
+    login_verified(client, desk.agent)
+    data = {"to_group": desk.n2.pk, "reason": "Requiere N2", "version": ticket.version}
+    response = client.post(f"/tickets/{ticket.number}/escalar/", data)
+    assert response.status_code == 302
+    assert response["Location"] == "/tickets/"
+    page = client.get(response["Location"])
+    assert page.status_code == 200
+    expected = f"Ticket {ticket.number} escalado a Aplicaciones N2. Ya no está en tus grupos."
+    assert expected in page.content.decode()
+    assert fresh(ticket).group == desk.n2
+
+
+def test_tkt03_htmx_escalation_away_uses_hx_redirect(desk: Desk, client: Client) -> None:
+    """TKT-03 (T45): the same case from htmx navigates with HX-Redirect."""
+    ticket = desk.new_ticket()
+    login_verified(client, desk.agent)
+    data = {"to_group": desk.n2.pk, "reason": "Requiere N2", "version": ticket.version}
+    response = client.post(f"/tickets/{ticket.number}/escalar/", data, headers=HTMX)
+    assert response.status_code == 204
+    assert response["HX-Redirect"] == "/tickets/"
+
+
+def test_tkt03_escalation_still_visible_returns_to_record(desk: Desk, client: Client) -> None:
+    """TKT-03 (T45): who still sees the ticket goes back to its record."""
+    ticket = desk.new_ticket()
+    login_verified(client, desk.coordinator)
+    data = {"to_group": desk.n2.pk, "reason": "Requiere N2", "version": ticket.version}
+    response = client.post(f"/tickets/{ticket.number}/escalar/", data)
+    assert response.status_code == 302
+    assert response["Location"] == f"/tickets/{ticket.number}/"
+
+
+def test_tkt03_detail_still_404_after_escalating_away(desk: Desk, client: Client) -> None:
+    """TKT-03, TKT-02 (T45): visibility and IDOR protection are unchanged."""
+    ticket = desk.new_ticket()
+    login_verified(client, desk.agent)
+    data = {"to_group": desk.n2.pk, "reason": "Requiere N2", "version": ticket.version}
+    client.post(f"/tickets/{ticket.number}/escalar/", data)
+    assert client.get(f"/tickets/{ticket.number}/").status_code == 404

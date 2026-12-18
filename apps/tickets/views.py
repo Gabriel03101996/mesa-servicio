@@ -38,6 +38,7 @@ from .forms import (
     active_categories,
     active_subcategories,
 )
+from .models import Ticket
 from .rules import (
     ASSIGN_TICKET,
     CREATE_FOR_OTHERS,
@@ -223,6 +224,18 @@ def _invalid_form(request: HttpRequest, form: Form, ticket_number: str) -> HttpR
     return redirect("tickets:detail", number=ticket_number)
 
 
+def _after_action(
+    request: HttpRequest, ticket: Ticket, *, visible_message: str, hidden_message: str
+) -> HttpResponse:
+    """T45: back to the record if the user still sees the ticket; otherwise (it left their
+    groups) to the list, so the action does not end in a 404. Visibility is unchanged."""
+    if can(request.user, VIEW_TICKET, ticket):
+        messages.success(request, visible_message)
+        return _go_to(request, reverse("tickets:detail", args=[ticket.number]))
+    messages.success(request, hidden_message)
+    return _go_to(request, reverse("tickets:list"))
+
+
 @login_required
 @require_POST
 @permission_required(TAKE_TICKET)
@@ -232,8 +245,12 @@ def ticket_take(request: HttpRequest, number: str) -> HttpResponse:
     ticket = get_visible_ticket(request.user, number)
     form = TakeForm(request.POST)
     version = form.cleaned_data["version"] if form.is_valid() else None
-    take_ticket(ticket, request.user, expected_version=version, request=request)  # type: ignore[arg-type]
-    taken = get_visible_ticket(request.user, number)
+    taken = take_ticket(ticket, request.user, expected_version=version, request=request)  # type: ignore[arg-type]
+    if not can(request.user, VIEW_TICKET, taken):
+        # T45: out of the user's sight after the action; the list instead of a 404.
+        message = _("Tomó el ticket %(number)s. Ya no está en tus grupos.")
+        messages.success(request, message % {"number": taken.number})
+        return _go_to(request, reverse("tickets:list"))
     if request.headers.get("HX-Request") == "true":
         row = TicketRow(taken, sla_indicator(taken, "resolution"))
         response = render(
@@ -257,7 +274,7 @@ def ticket_assign(request: HttpRequest, number: str) -> HttpResponse:
     if not form.is_valid():
         return _invalid_form(request, form, ticket.number)
     data = form.cleaned_data
-    assign_ticket(
+    assigned = assign_ticket(
         ticket,
         data["group"],
         data["user"],
@@ -265,8 +282,14 @@ def ticket_assign(request: HttpRequest, number: str) -> HttpResponse:
         expected_version=data["version"],
         request=request,
     )
-    messages.success(request, _("Ticket %(number)s asignado") % {"number": ticket.number})
-    return redirect("tickets:detail", number=ticket.number)
+    names = {"number": assigned.number, "group": data["group"].name}
+    return _after_action(
+        request,
+        assigned,
+        visible_message=_("Ticket %(number)s asignado") % names,
+        hidden_message=_("Ticket %(number)s asignado a %(group)s. Ya no está en tus grupos.")
+        % names,
+    )
 
 
 @login_required
@@ -279,7 +302,7 @@ def ticket_escalate(request: HttpRequest, number: str) -> HttpResponse:
     if not form.is_valid():
         return _invalid_form(request, form, ticket.number)
     data = form.cleaned_data
-    escalate_ticket(
+    escalated = escalate_ticket(
         ticket,
         data["to_group"],
         data["reason"],
@@ -288,8 +311,14 @@ def ticket_escalate(request: HttpRequest, number: str) -> HttpResponse:
         expected_version=data["version"],
         request=request,
     )
-    messages.success(request, _("Ticket %(number)s escalado") % {"number": ticket.number})
-    return redirect("tickets:detail", number=ticket.number)
+    names = {"number": escalated.number, "group": data["to_group"].name}
+    return _after_action(
+        request,
+        escalated,
+        visible_message=_("Ticket %(number)s escalado") % names,
+        hidden_message=_("Ticket %(number)s escalado a %(group)s. Ya no está en tus grupos.")
+        % names,
+    )
 
 
 @login_required
