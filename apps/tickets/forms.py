@@ -533,10 +533,16 @@ def resolution_categories() -> QuerySet[Category]:
     )
 
 
+NO_CATEGORIES_MESSAGE = _(
+    "No hay categorías configuradas. Pide al Administrador que registre el catálogo de servicios."
+)
+
+
 class StatusChangeForm(forms.Form):
     """TKT-06: one manual transition with the data it may need. The workflow decides what
     each target requires (reason, category, closure code, solution note)."""
 
+    no_categories_message = NO_CATEGORIES_MESSAGE
     to_status = forms.ChoiceField(label=_("Nuevo estado"), widget=forms.HiddenInput)
     reason = forms.CharField(
         label=_("Motivo"),
@@ -576,9 +582,24 @@ class StatusChangeForm(forms.Form):
         cast(forms.ChoiceField, self.fields["to_status"]).choices = [
             (target.value, target.label) for target in targets
         ]
-        cast(forms.ModelChoiceField, self.fields["category"]).queryset = resolution_categories()
+        category = cast(forms.ModelChoiceField, self.fields["category"])
+        category.queryset = resolution_categories()
+        # Spec 2.2: the category is required to resolve; without a catalog, say why.
+        self.has_resolution_categories = category.queryset.exists()
+        if not self.has_resolution_categories:
+            category.error_messages["invalid_choice"] = NO_CATEGORIES_MESSAGE
         target = self.data.get("to_status") if self.is_bound else None
         usage = ClosureUsage.CANCEL if target == TicketStatus.CANCELLED else ClosureUsage.RESOLVE
         cast(forms.ModelChoiceField, self.fields["closure_code"]).queryset = closure_codes(
             usage, ticket
         )
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean() or {}
+        if (
+            cleaned.get("to_status") == TicketStatus.RESOLVED
+            and not self.has_resolution_categories
+            and "category" not in self.errors
+        ):
+            self.add_error("category", ValidationError(NO_CATEGORIES_MESSAGE, code="no_categories"))
+        return cleaned

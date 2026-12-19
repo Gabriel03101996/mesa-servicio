@@ -26,7 +26,12 @@ from apps.catalog.models import (
     SLATarget,
     Urgency,
 )
-from apps.catalog.tests.factories import SLAPolicyFactory, SLATargetFactory
+from apps.catalog.tests.factories import (
+    CategoryFactory,
+    ServiceFactory,
+    SLAPolicyFactory,
+    SLATargetFactory,
+)
 from apps.core.exceptions import BusinessRuleViolation
 
 pytestmark = pytest.mark.django_db
@@ -273,12 +278,45 @@ def test_cfg01_targets_with_calendar_without_hours_are_reported(itil: Itil) -> N
     ]
 
 
+# --- Catalog warnings (spec 2.2) -----------------------------------------------------------
+NO_CATEGORIES = "No hay categorías activas en el catálogo de servicios."
+
+
+def test_cfg01_warning_without_active_categories() -> None:
+    assert selectors.itil_configuration_warnings() == [NO_CATEGORIES]
+    CategoryFactory.create(is_active=False)
+    CategoryFactory.create(service=ServiceFactory.create(is_active=False))
+    assert selectors.itil_configuration_warnings() == [NO_CATEGORIES]
+
+
+def test_cfg01_warning_for_each_active_category_without_routing() -> None:
+    service = ServiceFactory.create(name="Nómina")
+    parent = CategoryFactory.create(service=service, name="Liquidación")
+    CategoryFactory.create(service=service, parent=parent, name="Error de cálculo")
+    CategoryFactory.create(service=service, name="Inactiva", is_active=False)
+    assert selectors.itil_configuration_warnings() == [
+        "La categoría «Nómina / Liquidación» no tiene grupo de soporte por defecto.",
+        "La categoría «Nómina / Liquidación / Error de cálculo» no tiene grupo de soporte "
+        "por defecto.",
+    ]
+
+
 # --- check_itil ----------------------------------------------------------------------------
 def test_cfg01_check_itil_complete(itil: Itil) -> None:
     out, err = StringIO(), StringIO()
     call_command("check_itil", stdout=out, stderr=err)
     assert out.getvalue().strip() == "Configuración ITIL completa"
-    assert err.getvalue() == ""
+    assert err.getvalue().splitlines() == [f"Advertencia: {NO_CATEGORIES}"]
+
+
+def test_cfg01_check_itil_warnings_do_not_change_the_exit_code(itil: Itil) -> None:
+    CategoryFactory.create(service=ServiceFactory.create(name="Portal"), name="Contenidos")
+    out, err = StringIO(), StringIO()
+    call_command("check_itil", stdout=out, stderr=err)  # no SystemExit: exit code 0
+    assert out.getvalue().strip() == "Configuración ITIL completa"
+    assert err.getvalue().splitlines() == [
+        "Advertencia: La categoría «Portal / Contenidos» no tiene grupo de soporte por defecto."
+    ]
 
 
 def test_cfg01_check_itil_with_problems_exits_with_1(itil: Itil) -> None:
@@ -290,5 +328,6 @@ def test_cfg01_check_itil_with_problems_exits_with_1(itil: Itil) -> None:
     assert err.getvalue().splitlines() == [
         "Configuración ITIL incompleta:",
         "- No hay una política de SLA por defecto activa.",
+        f"Advertencia: {NO_CATEGORIES}",
     ]
     assert "completa" not in out.getvalue()

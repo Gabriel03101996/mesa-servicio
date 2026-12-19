@@ -14,6 +14,7 @@ from apps.catalog.models import (
     DEFAULT_NUMBER_DIGITS,
     WEEKDAYS,
     BusinessCalendar,
+    Category,
     Impact,
     ItilClass,
     NumberingMode,
@@ -268,6 +269,32 @@ def validate_itil_configuration() -> list[str]:
                 % _target_params(target)
             )
     return problems
+
+
+def itil_configuration_warnings() -> list[str]:
+    """Readable catalog gaps that do not block bootstrap but stop tickets from being
+    resolved or routed (spec 2.2); empty if none.
+
+    A new installation has no catalog, so these are warnings and not problems of
+    ``validate_itil_configuration`` (which makes bootstrap exit with 1). The categories
+    counted are those that Resolver offers: active, of an active service. A category is
+    routed when it or its parent has a ``staff.CategoryRouting`` (the inheritance of
+    ``staff.selectors.get_default_group``); the reverse relation ``routing`` is used so
+    that catalog does not import apps.staff (spec 7.3 rule 4).
+    """
+    active = Category.objects.filter(is_active=True, service__is_active=True)
+    if not active.exists():
+        return [_("No hay categorías activas en el catálogo de servicios.")]
+    unrouted = (
+        active.filter(routing__isnull=True, parent__routing__isnull=True)
+        .select_related("service", "parent")
+        .order_by("service__name", "level", "name")
+    )
+    return [
+        _("La categoría «%(category)s» no tiene grupo de soporte por defecto.")
+        % {"category": category}
+        for category in unrouted
+    ]
 
 
 # --- Ticket numbering (TKT-01; spec 2.1) ---------------------------------------------------

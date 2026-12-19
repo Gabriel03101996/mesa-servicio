@@ -9,7 +9,7 @@ from django.contrib.messages import get_messages
 from django.test import Client
 
 from apps.accounts.tests.mfa import login_verified
-from apps.catalog.models import Impact, Priority, Urgency
+from apps.catalog.models import Category, Impact, Priority, Urgency
 from apps.core.permissions import Role
 from apps.tickets.models import MessageKind, TicketMessage, TicketStatus
 from apps.tickets.tests.conftest import Thread
@@ -145,6 +145,59 @@ def test_tkt06_resolve_view_without_note_fails_and_keeps_the_form(
     assert "Nota de prueba" in page  # what the user wrote comes back
     thread.ticket.refresh_from_db()
     assert thread.ticket.status == S.IN_PROGRESS
+
+
+NO_CATEGORIES = (
+    "No hay categorías configuradas. Pide al Administrador que registre el catálogo de servicios."
+)
+
+
+def resolve_form(page: str) -> str:
+    match = re.search(r'<form id="form-estado-resolved".*?</form>', page, re.S)
+    assert match is not None
+    return match.group(0)
+
+
+def test_tkt06_resolve_form_lists_categories_when_there_are(thread: Thread, client: Client) -> None:
+    login_verified(client, thread.desk.agent)
+    form = resolve_form(page_for(client, thread))
+    assert 'name="category"' in form
+    assert NO_CATEGORIES not in form
+    assert re.search(r'<button type="submit" class="btn btn-primary">', form)
+
+
+def test_tkt06_resolve_form_without_categories_explains_and_cannot_be_sent(
+    thread: Thread, client: Client
+) -> None:
+    Category.objects.update(is_active=False)
+    login_verified(client, thread.desk.agent)
+    form = resolve_form(page_for(client, thread))
+    assert NO_CATEGORIES in form
+    assert 'name="category"' not in form
+    assert re.search(r'<button type="submit" class="btn btn-primary" disabled', form)
+
+
+def test_tkt06_resolve_post_without_categories_fails_and_saves_nothing(
+    thread: Thread, mocked_reply_email: MagicMock, client: Client
+) -> None:
+    category = thread.desk.world.category
+    Category.objects.update(is_active=False)
+    messages_before = TicketMessage.objects.filter(ticket=thread.ticket).count()
+    login_verified(client, thread.desk.agent)
+    for posted in ("", category.pk):  # an empty choice and a forged one
+        data = {
+            "to_status": "resolved",
+            "category": posted,
+            "closure_code": thread.desk.world.resolve_code.pk,
+            "resolution_note": "Nota de prueba",
+            "version": thread.ticket.version,
+        }
+        page = client.post(url(thread, "estado/"), data, follow=True).content.decode()
+        assert f"Categoría: {NO_CATEGORIES}" in page, posted
+    thread.ticket.refresh_from_db()
+    assert thread.ticket.status == S.IN_PROGRESS
+    assert TicketMessage.objects.filter(ticket=thread.ticket).count() == messages_before
+    mocked_reply_email.delay.assert_not_called()
 
 
 def test_tkt11_stale_version_keeps_the_draft_and_saves_nothing(

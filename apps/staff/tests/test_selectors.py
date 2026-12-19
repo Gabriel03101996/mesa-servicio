@@ -6,6 +6,7 @@ import pytest
 from django.db import IntegrityError, transaction
 from pytest_django import DjangoAssertNumQueries
 
+from apps.catalog.selectors import itil_configuration_warnings
 from apps.catalog.tests.factories import CategoryFactory
 from apps.staff.selectors import get_default_group
 from apps.staff.tests.factories import CategoryRoutingFactory, SupportGroupFactory
@@ -61,3 +62,22 @@ def test_per01_routing_keeps_history() -> None:
     routing = CategoryRoutingFactory.create()
     assert routing.history.count() == 1
     assert str(routing.group) in str(routing)
+
+
+# --- check_itil warnings that depend on routing (CFG-01; spec 2.2) -------------------------
+def test_cfg01_routed_category_and_inheriting_subcategory_give_no_warning() -> None:
+    routing = CategoryRoutingFactory.create()
+    CategoryFactory.create(service=routing.category.service, parent=routing.category)
+    assert itil_configuration_warnings() == []
+
+
+def test_cfg01_warning_only_for_the_unrouted_active_category() -> None:
+    routing = CategoryRoutingFactory.create()
+    service = routing.category.service
+    unrouted = CategoryFactory.create(service=service, name="Sin grupo")
+    CategoryFactory.create(service=service, name="Inactiva", is_active=False)
+    routed_child = CategoryFactory.create(service=service, parent=unrouted, name="Con grupo")
+    CategoryRoutingFactory.create(category=routed_child)
+    assert itil_configuration_warnings() == [
+        f"La categoría «{service.name} / Sin grupo» no tiene grupo de soporte por defecto."
+    ]

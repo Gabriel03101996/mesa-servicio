@@ -18,7 +18,9 @@
     {% for target in transitions %}{% if target != "in_progress" %}
     <form id="form-estado-{{ target }}" class="collapse mt-3{% if open_form == 'status' and status_form.initial.to_status == target %} show{% endif %}" method="post" action="{% url 'tickets:status' ticket.number %}" data-form="status-{{ target }}">
       {% csrf_token %}{{ status_form.version }}<input type="hidden" name="to_status" value="{{ target }}">
-      {% if target == "resolved" %}
+      {% if target == "resolved" and not status_form.has_resolution_categories %}
+      <div class="alert alert-warning" role="alert" data-alert="no-categories">{{ status_form.no_categories_message }}</div>
+      {% elif target == "resolved" %}
       <div class="mb-2">
         <label class="form-label" for="id_resolve_category">{{ status_form.category.label }}</label>
         <select name="category" id="id_resolve_category" class="form-select" required>
@@ -48,7 +50,7 @@
         <textarea name="reason" id="id_{{ target }}_reason" class="form-control" rows="3" required>{% if status_form.initial.to_status == target %}{{ status_form.initial.reason|default:"" }}{% endif %}</textarea>
       </div>
       {% endif %}
-      <button type="submit" class="btn btn-primary">{% if target == "on_hold" %}{% trans "Confirmar espera" %}{% elif target == "resolved" %}{% trans "Confirmar solución" %}{% else %}{% trans "Confirmar cancelación" %}{% endif %}</button>
+      <button type="submit" class="btn btn-primary"{% if target == "resolved" and not status_form.has_resolution_categories %} disabled aria-disabled="true"{% endif %}>{% if target == "on_hold" %}{% trans "Confirmar espera" %}{% elif target == "resolved" %}{% trans "Confirmar solución" %}{% else %}{% trans "Confirmar cancelación" %}{% endif %}</button>
     </form>
     {% endif %}{% endfor %}
   </div>
