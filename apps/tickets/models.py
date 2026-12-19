@@ -9,7 +9,7 @@ constraints below are the database's second line of defense for what each state 
 
 from __future__ import annotations
 
-from typing import Any, ClassVar, NoReturn
+from typing import Any, ClassVar, Literal, NoReturn
 
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
@@ -49,6 +49,14 @@ OPEN_STATUSES: tuple[str, ...] = (
 FINAL_STATUSES: tuple[str, ...] = (TicketStatus.CLOSED, TicketStatus.CANCELLED)
 # The resolution clock is stopped in these states (spec 10.3 rules 3 and 5).
 PAUSED_STATUSES: tuple[str, ...] = (TicketStatus.ON_HOLD, TicketStatus.RESOLVED)
+# The resolution clock runs in these states: the ones SLA-01 checks for the resolution.
+RUNNING_STATUSES: tuple[str, ...] = (
+    TicketStatus.NEW,
+    TicketStatus.ASSIGNED,
+    TicketStatus.IN_PROGRESS,
+)
+# The two SLA targets of a ticket (spec 2.4): first response and resolution.
+SlaKind = Literal["response", "resolution"]
 
 
 class Channel(models.TextChoices):
@@ -125,6 +133,20 @@ class Ticket(BaseModel):
     paused_seconds = models.PositiveIntegerField(_("segundos hábiles en pausa"), default=0)
     response_breached = models.BooleanField(_("primera respuesta incumplida"), default=False)
     resolution_breached = models.BooleanField(_("resolución incumplida"), default=False)
+    # SLA-01: marks of the notices sent. The 75 % warning once per target; the breach keeps
+    # the instant of the deadline (not of its detection) and is permanent (spec 10.3 rule 6).
+    response_warned_at = models.DateTimeField(
+        _("aviso del 75 % de primera respuesta enviado"), null=True, blank=True
+    )
+    resolution_warned_at = models.DateTimeField(
+        _("aviso del 75 % de resolución enviado"), null=True, blank=True
+    )
+    response_breached_at = models.DateTimeField(
+        _("primera respuesta incumplida el"), null=True, blank=True
+    )
+    resolution_breached_at = models.DateTimeField(
+        _("resolución incumplida el"), null=True, blank=True
+    )
     closure_code = models.ForeignKey(
         "catalog.ClosureCode",
         verbose_name=_("código de cierre"),
@@ -193,6 +215,16 @@ class Ticket(BaseModel):
             models.CheckConstraint(
                 condition=Q(version__gte=1), name="tickets_ticket_version_positive"
             ),
+            models.CheckConstraint(
+                condition=Q(response_breached=True, response_breached_at__isnull=False)
+                | Q(response_breached=False, response_breached_at__isnull=True),
+                name="tickets_ticket_response_breach_at",
+            ),
+            models.CheckConstraint(
+                condition=Q(resolution_breached=True, resolution_breached_at__isnull=False)
+                | Q(resolution_breached=False, resolution_breached_at__isnull=True),
+                name="tickets_ticket_resolution_breach_at",
+            ),
         ]
         indexes: ClassVar[list[models.Index]] = [
             models.Index(fields=["status", "group"], name="tickets_status_group_idx"),
@@ -209,6 +241,39 @@ class Ticket(BaseModel):
                 name="tickets_open_res_warn_idx",
             ),
             GinIndex(fields=["search_vector"], name="tickets_search_gin"),
+            # SLA-01: the batches of check_sla and auto_close_resolved (spec 10.2).
+            models.Index(
+                fields=["response_warn_at"],
+                condition=Q(status__in=OPEN_STATUSES)
+                & Q(first_response_at__isnull=True)
+                & Q(response_warned_at__isnull=True)
+                & Q(response_breached=False),
+                name="tickets_sla_resp_warn_idx",
+            ),
+            models.Index(
+                fields=["response_due"],
+                condition=Q(status__in=OPEN_STATUSES)
+                & Q(first_response_at__isnull=True)
+                & Q(response_breached=False),
+                name="tickets_sla_resp_due_idx",
+            ),
+            models.Index(
+                fields=["resolution_warn_at"],
+                condition=Q(status__in=RUNNING_STATUSES)
+                & Q(resolution_warned_at__isnull=True)
+                & Q(resolution_breached=False),
+                name="tickets_sla_res_warn_idx",
+            ),
+            models.Index(
+                fields=["resolution_due"],
+                condition=Q(status__in=RUNNING_STATUSES) & Q(resolution_breached=False),
+                name="tickets_sla_res_due_idx",
+            ),
+            models.Index(
+                fields=["resolved_at"],
+                condition=Q(status=TicketStatus.RESOLVED),
+                name="tickets_resolved_at_idx",
+            ),
         ]
 
     def __str__(self) -> str:

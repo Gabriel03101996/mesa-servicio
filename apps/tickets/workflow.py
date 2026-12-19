@@ -35,6 +35,8 @@ from apps.tickets.models import (
     FINAL_STATUSES,
     OPEN_STATUSES,
     PAUSED_STATUSES,
+    RUNNING_STATUSES,
+    SlaKind,
     Ticket,
     TicketStatus,
     TicketStatusChange,
@@ -166,8 +168,6 @@ TRANSITIONS: dict[tuple[TicketStatus, TicketStatus], Transition] = {
     (S.IN_PROGRESS, S.NEW): _TO_QUEUE,
     (S.ON_HOLD, S.NEW): _TO_QUEUE,
 }
-# States where the resolution clock runs; leaving a pause towards them resumes it.
-_RUNNING_STATUSES: tuple[TicketStatus, ...] = (S.NEW, S.ASSIGNED, S.IN_PROGRESS)
 
 
 def allowed_targets(status: str) -> list[TicketStatus]:
@@ -266,10 +266,46 @@ def _end_pause(ticket: Ticket, now: dt.datetime, *, resume: bool) -> None:
         recompute_sla(ticket)
 
 
+def apply_breaches(ticket: Ticket, now: dt.datetime) -> list[SlaKind]:
+    """Mark the targets of ``ticket`` whose deadline has passed; return the newly breached.
+
+    For a row locked by the caller, who saves it and notifies (SLA-01; spec 2.4, 10.3
+    rules 4 and 6). The breach keeps the instant of the deadline, not of its detection,
+    and a breached target is never unmarked, even if the deadline moves later.
+
+    - Response: due before the first public reply of the staff or, without it, before
+      ``now``. The response clock never pauses (rule 3).
+    - Resolution: due before the start of the current pause (En espera, Resuelto) or, if
+      the clock runs, before ``now``; a paused ticket does not breach while paused.
+    Closed and cancelled tickets are left as they are.
+    """
+    if ticket.status in FINAL_STATUSES:
+        return []
+    breached: list[SlaKind] = []
+    if not ticket.response_breached and ticket.response_due <= (ticket.first_response_at or now):
+        ticket.response_breached = True
+        ticket.response_breached_at = ticket.response_due
+        breached.append("response")
+    if not ticket.resolution_breached and ticket.resolution_due <= (ticket.sla_paused_at or now):
+        ticket.resolution_breached = True
+        ticket.resolution_breached_at = ticket.resolution_due
+        breached.append("resolution")
+    return breached
+
+
+# Fields ``apply_breaches`` may set, for ``save(update_fields=...)``.
+BREACH_FIELDS: tuple[str, ...] = (
+    "response_breached",
+    "response_breached_at",
+    "resolution_breached",
+    "resolution_breached_at",
+)
+
+
 def _apply_clock(ticket: Ticket, source: TicketStatus, target: TicketStatus) -> dt.datetime:
     now = timezone.now()
     if source in PAUSED_STATUSES:
-        _end_pause(ticket, now, resume=target in _RUNNING_STATUSES)
+        _end_pause(ticket, now, resume=target in RUNNING_STATUSES)
     if target in PAUSED_STATUSES:
         ticket.sla_paused_at = now
     if target == S.RESOLVED:

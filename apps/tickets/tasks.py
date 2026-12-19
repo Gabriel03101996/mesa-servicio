@@ -1,4 +1,5 @@
-"""Celery tasks of the tickets app (queue ``mail``, spec 10.1; spec 9.3)."""
+"""Celery tasks of the tickets app (spec 10.1, 10.2): public replies by email (queue
+``mail``, spec 9.3), and the SLA control and automatic closing (queue ``default``, SLA-01)."""
 
 from __future__ import annotations
 
@@ -93,3 +94,24 @@ def send_public_reply_email(message_id: int) -> bool:
         message.save(update_fields=["sent_at"])
     logger.info("public_reply_email_sent message_id=%s ticket_id=%s", message_id, ticket.pk)
     return True
+
+
+@shared_task(name="apps.tickets.tasks.check_sla")
+def check_sla() -> dict[str, int] | None:
+    """SLA-01, spec 10.2: every 60 s, 75 % warnings and breaches. Overlapping runs are
+    skipped (Redis lock); ``None`` when skipped."""
+    from apps.tickets.services import run_check_sla  # services imports this module
+
+    result = run_check_sla()
+    if result is None:
+        return None
+    return {"warnings": result.warnings, "breaches": result.breaches}
+
+
+@shared_task(name="apps.tickets.tasks.auto_close_resolved")
+def auto_close_resolved() -> int | None:
+    """SLA-01, spec 10.2: every hour, Resuelto tickets with 3 business days without an
+    answer become Cerrado. ``None`` when skipped because another run holds the lock."""
+    from apps.tickets.services import run_auto_close_resolved
+
+    return run_auto_close_resolved()

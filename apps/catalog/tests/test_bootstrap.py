@@ -78,6 +78,7 @@ SECTIONS = {
     "Tareas periódicas",
     "Entidad por identificar",  # CON-01, registered through apps.core.bootstrap
     "Plantillas de correo de avisos",  # NOT-01, registered through apps.core.bootstrap
+    "Tareas periódicas de SLA",  # SLA-01, registered through apps.core.bootstrap
 }
 SECTION_LINE = re.compile(
     r"^(?P<name>[^:]+): (?P<counts>\d+ (?:creados|se crearían), \d+ ya existían)"
@@ -137,7 +138,7 @@ def test_cfg02_empty_database_ends_complete() -> None:
         "ClosureCode": 6,
         "TicketType": 3,
         "NumberingPolicy": 1,
-        "PeriodicTask": 1,
+        "PeriodicTask": 3,  # holidays; SLA-01: check_sla and auto_close_resolved
         "CrontabSchedule": 1,
         "EmailTemplate": 10,  # NOT-01: one per notification event
     }
@@ -189,7 +190,7 @@ def test_cfg02_loaded_values_follow_the_spec() -> None:
     numbering = NumberingPolicy.objects.get()
     assert (numbering.year, numbering.mode, numbering.digits) == (2026, NumberingMode.BY_TYPE, 6)
 
-    task = PeriodicTask.objects.select_related("crontab").get()
+    task = PeriodicTask.objects.select_related("crontab").get(crontab__isnull=False)
     assert (task.name, task.task, task.enabled) == (
         "Cargar festivos del año siguiente",
         "apps.catalog.tasks.load_holidays_next_year",
@@ -241,7 +242,7 @@ def test_cfg02_administrator_changes_are_not_overwritten() -> None:
     assert BusinessCalendar.objects.get(name="Horario hábil").work_hours == {
         "mon": [["08:00", "12:00"]]
     }
-    assert PeriodicTask.objects.get().enabled is False
+    assert not PeriodicTask.objects.filter(enabled=True).exists()
 
 
 def test_cfg02_missing_rows_are_completed_without_touching_the_rest() -> None:

@@ -19,7 +19,11 @@
       {% include "tickets/_timeline.html" %}
     </section>
 
-    {% if message_form %}
+    {% if ticket.status == "closed" %}
+    <section class="mb-4" data-closed-notice>
+      {% if can_create %}{% url "tickets:create" as create_url %}{% trans "Este ticket está cerrado." as closed_text %}{% trans "Crea uno nuevo." as create_label %}{% include "components/message.html" with level="info" text=closed_text action_url=create_url action_label=create_label %}{% else %}{% trans "Este ticket está cerrado." as closed_text %}{% include "components/message.html" with level="info" text=closed_text %}{% endif %}
+    </section>
+    {% elif message_form %}
     <section class="mb-4" aria-labelledby="responder">
       <h2 id="responder" class="sd-block-title">{% trans "Responder" %}</h2>
       {% include "tickets/_reply_box.html" %}

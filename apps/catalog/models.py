@@ -77,6 +77,11 @@ def validate_work_hours(value: Any) -> None:
                 )
 
 
+# Names of the default calendars (spec 2.4), created by the bootstrap.
+BUSINESS_CALENDAR_NAME = "Horario hábil"
+CALENDAR_24X7_NAME = "24x7"
+
+
 class BusinessCalendar(BaseModel):
     """Working schedule used to measure SLA time (spec 2.4)."""
 

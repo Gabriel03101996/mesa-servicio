@@ -11,6 +11,7 @@ from django.db.models import TextChoices
 from django.utils.translation import gettext as _
 
 from apps.catalog.models import (
+    BUSINESS_CALENDAR_NAME,
     DEFAULT_NUMBER_DIGITS,
     WEEKDAYS,
     BusinessCalendar,
@@ -47,6 +48,26 @@ def get_schedule(calendar: BusinessCalendar) -> WorkSchedule:
     )
     holidays = frozenset(holiday.date for holiday in calendar.holidays.all())
     return WorkSchedule(slots=slots, holidays=holidays, is_24x7=calendar.is_24x7)
+
+
+def get_business_schedule() -> WorkSchedule:
+    """``WorkSchedule`` of the "Horario hábil" calendar, with its holidays (spec 2.4).
+
+    Measures the business days of spec 2.5 rule 2 (automatic closing). Raises
+    ``BusinessRuleViolation`` when the calendar is missing, inactive or without hours.
+    """
+    calendar = (
+        BusinessCalendar.objects.prefetch_related("holidays")
+        .filter(name=BUSINESS_CALENDAR_NAME)
+        .first()
+    )
+    if calendar is None or _calendar_problem(calendar) is not None:
+        raise BusinessRuleViolation(
+            _("El calendario «%(calendar)s» no existe, está inactivo o no tiene horario hábil.")
+            % {"calendar": BUSINESS_CALENDAR_NAME},
+            code="business_calendar_unusable",
+        )
+    return get_schedule(calendar)
 
 
 def _label(choices: type[TextChoices], value: str) -> str:

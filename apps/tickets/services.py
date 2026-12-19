@@ -1,5 +1,5 @@
-"""Ticket write services (TKT-01, TKT-02, TKT-03, TKT-04, TKT-06, TKT-08, USR-03, NOT-01;
-spec 7.3 rule 2).
+"""Ticket write services (TKT-01, TKT-02, TKT-03, TKT-04, TKT-06, TKT-08, USR-03, NOT-01,
+SLA-01; spec 7.3 rule 2).
 
 ``create_ticket`` is the only way a ticket is born: web form, phone and, later, mail intake.
 Attachments (TKT-05) arrive in a later task.
@@ -8,6 +8,7 @@ Attachments (TKT-05) arrive in a later task.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from email.utils import make_msgid, parseaddr
@@ -18,16 +19,25 @@ from django.db import transaction
 from django.http import Http404, HttpRequest
 from django.utils import timezone
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
+from django_celery_beat.models import IntervalSchedule, PeriodicTask
 
 from apps.accounts.models import Contact, User
 from apps.accounts.services import create_contact, get_or_create_own_contact
 from apps.catalog.models import Category, ClosureCode, Impact, Priority, TicketType, Urgency
-from apps.catalog.selectors import compute_sla_deadlines, compute_sla_warnings
+from apps.catalog.selectors import (
+    compute_sla_deadlines,
+    compute_sla_warnings,
+    get_business_schedule,
+)
 from apps.contracts.models import Entity
 from apps.core.audit import record_event
+from apps.core.business_time import WorkSchedule, add_business_minutes
 from apps.core.exceptions import BusinessRuleViolation
+from apps.core.locks import redis_lock
 from apps.core.models import AuditAction
 from apps.core.permissions import Role, can, ensure_can, has_role, is_active_superuser
+from apps.core.services import BootstrapResult
 from apps.staff.models import SupportGroup
 from apps.staff.selectors import get_default_group
 from apps.tickets.models import (
@@ -38,6 +48,7 @@ from apps.tickets.models import (
     EventKind,
     MessageKind,
     SavedFilter,
+    SlaKind,
     Ticket,
     TicketAssignment,
     TicketEvent,
@@ -52,6 +63,8 @@ from apps.tickets.notifications import (
     notify_priority_forced,
     notify_requester_reply,
     notify_resolved,
+    notify_sla_breached,
+    notify_sla_warning,
 )
 from apps.tickets.numbering import next_ticket_number
 from apps.tickets.rules import (
@@ -66,16 +79,28 @@ from apps.tickets.rules import (
     TAKE_TICKET,
     VIEW_INTERNAL,
 )
-from apps.tickets.selectors import is_assignable, is_higher_level, resolve_priority
+from apps.tickets.selectors import (
+    SlaMark,
+    auto_close_candidates,
+    is_assignable,
+    is_higher_level,
+    resolve_priority,
+    sla_candidates,
+    sla_condition,
+)
 from apps.tickets.tasks import send_public_reply_email
 from apps.tickets.workflow import (
+    BREACH_FIELDS,
     AssignmentChange,
+    apply_breaches,
     change_assignment,
     ensure_manual_transition,
     lock_ticket,
     recompute_sla,
     transition,
 )
+
+logger = logging.getLogger(__name__)
 
 # Channels of a ticket typed in by a person; Correo is set only by mail intake (MAIL).
 MANUAL_CHANNELS: tuple[str, ...] = (Channel.WEB, Channel.PHONE)
@@ -486,6 +511,8 @@ def on_user_deactivated(*, user_id: int, by_id: int | None = None, **_data: obje
 # --- Thread (TKT-04) --------------------------------------------------------------------------
 
 MESSAGE_MAX_LENGTH = 20_000
+# Spec 2.5 rule 3; the record shows the same text with a link to create a ticket (SLA-01).
+CLOSED_TICKET_MESSAGE = gettext_lazy("Este ticket está cerrado. Crea uno nuevo.")
 
 
 def _message_domain() -> str | None:
@@ -548,6 +575,20 @@ def _post_public_reply(
     return message
 
 
+def _mark_breaches(ticket: Ticket, now: dt.datetime, by: User | None) -> list[SlaKind]:
+    """Mark the targets of a locked ticket already past their deadline and notify them
+    (SLA-01; spec 10.3 rules 4 and 6). The caller saves the ticket.
+
+    Called by every service that may leave a deadline behind (priority, classification,
+    state, first response), so the breach is recorded in that same transaction, with the
+    instant of the deadline, even if ``check_sla`` had not run yet.
+    """
+    breached = apply_breaches(ticket, now)
+    for kind in breached:
+        notify_sla_breached(ticket, kind, by)
+    return breached
+
+
 def _touch(ticket: Ticket, by: User) -> None:
     """New version of a locked ticket (TKT-11) and save."""
     ticket.version += 1
@@ -575,8 +616,15 @@ def add_public_reply(
     body = _clean_body(body, _("Escriba la respuesta."))
     _check_time_spent(author, time_spent)
     locked = lock_ticket(ticket, _version(ticket, expected_version))
+    if locked.status == TicketStatus.CLOSED:  # spec 2.5 rule 3: Cerrado is final
+        raise BusinessRuleViolation(str(CLOSED_TICKET_MESSAGE), code="ticket_closed")
     ensure_can(author, REPLY_PUBLIC, locked)
-    message = _post_public_reply(locked, author, body, time_spent, timezone.now())
+    now = timezone.now()
+    message = _post_public_reply(locked, author, body, time_spent, now)
+    by_requester = locked.requester.user_id == author.pk
+    if by_requester and locked.status == TicketStatus.RESOLVED:
+        locked = _reopen(locked, author, request)
+    _mark_breaches(locked, now, author)
     _touch(locked, author)
     record_event(
         AuditAction.TICKET_PUBLIC_REPLY,
@@ -585,9 +633,35 @@ def add_public_reply(
         request=request,
         detail={"number": locked.number, "message": message.pk},
     )
-    if locked.requester.user_id == author.pk:
+    if by_requester:
         notify_requester_reply(locked, author)
     return message
+
+
+def _reopen(ticket: Ticket, by: User, request: HttpRequest | None) -> Ticket:
+    """SLA-01, spec 2.5 rule 2: the requester answered a Resuelto ticket within its 3
+    business days, so it goes back to En progreso and the resolution clock resumes (the
+    time in Resuelto counts as pause, spec 10.3 rule 5). The caller saves the message."""
+    reopened = transition(
+        ticket,
+        TicketStatus.IN_PROGRESS,
+        by,
+        ticket.version,
+        reason=_("Respuesta del solicitante"),
+    )
+    record_event(
+        AuditAction.TICKET_STATUS_CHANGED,
+        actor=by,
+        obj=reopened,
+        request=request,
+        detail={
+            "number": reopened.number,
+            "from": TicketStatus.RESOLVED,
+            "to": reopened.status,
+            "reopened_by_requester": True,
+        },
+    )
+    return reopened
 
 
 @transaction.atomic
@@ -693,6 +767,7 @@ def force_priority(
     locked.priority = priority
     locked.priority_overridden = True
     recompute_sla(locked)
+    _mark_breaches(locked, now, by)  # spec 10.3 rule 4: already due -> breached now
     _touch(locked, by)
     record_event(
         AuditAction.TICKET_PRIORITY_FORCED,
@@ -745,6 +820,7 @@ def update_classification(
             _field_event(locked, EventField.PRIORITY, locked.priority, priority, by, now)
             locked.priority = priority
             recompute_sla(locked)
+            _mark_breaches(locked, now, by)  # spec 10.3 rule 4
     _touch(locked, by)
     record_event(
         AuditAction.TICKET_CLASSIFICATION_CHANGED,
@@ -804,12 +880,18 @@ def change_status(
         _field_event(result, EventField.CATEGORY, old_category, result.category_id, by, now)
     if result.closure_code_id != old_code:
         _field_event(result, EventField.CLOSURE_CODE, old_code, result.closure_code_id, by, now)
+    changed: list[str] = []
     if target == TicketStatus.RESOLVED:
         responded = result.first_response_at
         _post_public_reply(result, by, result.resolution_note, None, now)
         if result.first_response_at != responded:
-            result.save(update_fields=["first_response_at"])
+            changed.append("first_response_at")
         notify_resolved(result, by)  # NOT-01: only the bell; the note went by email (T46)
+    # SLA-01: resolving, or pausing, after the deadline is a breach at the deadline.
+    if _mark_breaches(result, now, by):
+        changed.extend(BREACH_FIELDS)
+    if changed:
+        result.save(update_fields=changed)
     record_event(
         AuditAction.TICKET_STATUS_CHANGED,
         actor=by,
@@ -817,4 +899,192 @@ def change_status(
         request=request,
         detail={"number": result.number, "from": source, "to": result.status},
     )
+    return result
+
+
+# --- SLA control and automatic closing (SLA-01; spec 2.4, 2.5, 10.2) --------------------------
+
+# Breaches first: a ticket found past 100 % gets the breach, never a late 75 % warning.
+SLA_SWEEPS: tuple[tuple[SlaKind, SlaMark], ...] = (
+    ("response", "breach"),
+    ("resolution", "breach"),
+    ("response", "warning"),
+    ("resolution", "warning"),
+)
+AUTO_CLOSE_BUSINESS_DAYS = 3  # spec 2.5 rule 2
+AUTO_CLOSE_REASON = gettext_lazy("Cierre automático: 3 días hábiles sin respuesta del solicitante")
+
+
+@dataclass
+class SlaCheckResult:
+    """What one run of ``check_sla`` did."""
+
+    warnings: int = 0
+    breaches: int = 0
+
+
+@transaction.atomic
+def _apply_sla_mark(ticket_id: int, kind: SlaKind, mark: SlaMark, now: dt.datetime) -> int:
+    """Lock the ticket if it still meets the condition of its sweep, set the mark and notify.
+
+    ``skip_locked``: a ticket that a user is saving right now is left for the next run.
+    The marks are saved without a new ``version``, so whoever is editing the ticket does
+    not get a ``ConcurrencyConflict`` because of the system (TKT-11). Returns the number
+    of notices (warnings or breached targets).
+    """
+    ticket = (
+        Ticket.objects.select_for_update(skip_locked=True, of=("self",))
+        .select_related("group__coordinator", "assignee", "requester")
+        .filter(sla_condition(kind, mark, now), pk=ticket_id)
+        .first()
+    )
+    if ticket is None:
+        return 0
+    if mark == "breach":
+        breached = _mark_breaches(ticket, now, None)
+        ticket.save(update_fields=list(BREACH_FIELDS))
+        return len(breached)
+    field = f"{kind}_warned_at"
+    setattr(ticket, field, now)
+    ticket.save(update_fields=[field])
+    notify_sla_warning(ticket, kind)
+    return 1
+
+
+def check_sla(now: dt.datetime | None = None) -> SlaCheckResult:
+    """SLA-01, spec 2.4 and 10.2: 75 % warnings and breaches of the open tickets.
+
+    Runs the four sweeps in batches (``sla_candidates``), one transaction per ticket.
+    Idempotent: a mark set is never set again, so running twice repeats no notice. The
+    resolution of a ticket En espera does not run; its first response does (spec 10.3
+    rule 3). ``now`` lets the management command run it at another instant (DEBUG only).
+    """
+    now = now or timezone.now()
+    result = SlaCheckResult()
+    for kind, mark in SLA_SWEEPS:
+        seen: set[int] = set()
+        while batch := sla_candidates(kind, mark, now, exclude=seen):
+            for ticket_id in batch:
+                seen.add(ticket_id)
+                notices = _apply_sla_mark(ticket_id, kind, mark, now)
+                if mark == "breach":
+                    result.breaches += notices
+                else:
+                    result.warnings += notices
+    logger.info("check_sla_done warnings=%s breaches=%s", result.warnings, result.breaches)
+    return result
+
+
+def business_day_minutes(schedule: WorkSchedule) -> int:
+    """Business minutes of the longest working day of ``schedule`` (24 h if 24x7)."""
+    if schedule.is_24x7:
+        return 24 * 60
+    day = dt.date(2000, 1, 3)  # any date: only the clock times of the slots matter
+    return max(
+        sum(
+            int((dt.datetime.combine(day, end) - dt.datetime.combine(day, begin)).total_seconds())
+            // 60
+            for begin, end in slots
+        )
+        for slots in schedule.slots
+    )
+
+
+@transaction.atomic
+def _auto_close(ticket_id: int, schedule: WorkSchedule, minutes: int, now: dt.datetime) -> bool:
+    ticket = (
+        Ticket.objects.select_for_update(skip_locked=True)
+        .filter(pk=ticket_id, status=TicketStatus.RESOLVED)
+        .first()
+    )
+    if ticket is None or ticket.resolved_at is None:
+        return False
+    if add_business_minutes(ticket.resolved_at, minutes, schedule) > now:
+        return False
+    closed = transition(
+        ticket, TicketStatus.CLOSED, None, ticket.version, reason=str(AUTO_CLOSE_REASON)
+    )
+    record_event(
+        AuditAction.TICKET_STATUS_CHANGED,
+        actor=None,
+        obj=closed,
+        detail={
+            "number": closed.number,
+            "from": TicketStatus.RESOLVED,
+            "to": closed.status,
+            "automatic": True,
+        },
+    )
+    return True
+
+
+def auto_close_resolved(now: dt.datetime | None = None) -> int:
+    """SLA-01, spec 2.5 rule 2: a Resuelto ticket without an answer of the requester for 3
+    business days ("Horario hábil" calendar) becomes Cerrado, by the system. Returns how many.
+
+    3 business days are three working days of the calendar in business time (today 30 h):
+    resolved Friday 16:30, closed Wednesday 16:30. An answer of the requester reopens the
+    ticket (``add_public_reply``), so every Resuelto ticket is still waiting. Idempotent.
+    """
+    now = now or timezone.now()
+    schedule = get_business_schedule()
+    minutes = AUTO_CLOSE_BUSINESS_DAYS * business_day_minutes(schedule)
+    resolved_before = now - dt.timedelta(minutes=minutes)
+    closed = 0
+    seen: set[int] = set()
+    while batch := auto_close_candidates(resolved_before, exclude=seen):
+        for ticket_id in batch:
+            seen.add(ticket_id)
+            closed += _auto_close(ticket_id, schedule, minutes, now)
+    logger.info("auto_close_resolved_done closed=%s", closed)
+    return closed
+
+
+# Spec 10.1: periodic tasks never overlap. The expiry is the task's time limit, so a worker
+# that dies holding the lock blocks the next runs for at most 10 minutes.
+SLA_LOCK_TIMEOUT = 10 * 60
+
+
+def run_check_sla(now: dt.datetime | None = None) -> SlaCheckResult | None:
+    """``check_sla`` under the Redis lock; ``None`` if another run holds it (skipped)."""
+    with redis_lock("check_sla", timeout=SLA_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.info("check_sla_skipped reason=locked")
+            return None
+        return check_sla(now)
+
+
+def run_auto_close_resolved(now: dt.datetime | None = None) -> int | None:
+    """``auto_close_resolved`` under the Redis lock; ``None`` if another run holds it."""
+    with redis_lock("auto_close_resolved", timeout=SLA_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.info("auto_close_resolved_skipped reason=locked")
+            return None
+        return auto_close_resolved(now)
+
+
+SLA_TASK_NAME = "Control de SLA"
+AUTO_CLOSE_TASK_NAME = "Cierre automático de tickets resueltos"
+# Spec 10.2: (name, task, every, period).
+SLA_PERIODIC_TASKS: tuple[tuple[str, str, int, str], ...] = (
+    (SLA_TASK_NAME, "apps.tickets.tasks.check_sla", 60, IntervalSchedule.SECONDS),
+    (AUTO_CLOSE_TASK_NAME, "apps.tickets.tasks.auto_close_resolved", 1, IntervalSchedule.HOURS),
+)
+
+
+@transaction.atomic
+def ensure_sla_periodic_tasks() -> BootstrapResult:
+    """Beat entries of ``check_sla`` (every 60 s) and ``auto_close_resolved`` (every hour).
+
+    Bootstrap step (spec 10.2, 14.3): creates only the missing ones, by name, and never
+    changes an existing entry (an administrator may have adjusted it).
+    """
+    result = BootstrapResult()
+    for name, task, every, period in SLA_PERIODIC_TASKS:
+        if PeriodicTask.objects.filter(name=name).exists():
+            result.existing += 1
+            continue
+        interval, _created = IntervalSchedule.objects.get_or_create(every=every, period=period)
+        PeriodicTask.objects.create(name=name, task=task, interval=interval)
+        result.created += 1
     return result

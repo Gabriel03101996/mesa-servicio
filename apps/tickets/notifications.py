@@ -11,13 +11,15 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from django.utils.translation import gettext as _
+
 from apps.accounts.models import User
 from apps.catalog.models import Priority
 from apps.core.models import NotificationEvent
 from apps.core.permissions import Role
 from apps.core.services import notify
 from apps.staff.models import SupportGroup
-from apps.tickets.models import AssignmentKind, Ticket
+from apps.tickets.models import AssignmentKind, SlaKind, Ticket
 from apps.tickets.selectors import assignable_agents
 from apps.tickets.workflow import AssignmentChange
 
@@ -97,9 +99,7 @@ def became_p1(old_priority: str, new_priority: str) -> bool:
 def p1_recipients(ticket: Ticket) -> list[User]:
     """Spec 10.4 "Ticket P1 creado": the group's coordinator and its available members.
     Without a group, every active Coordinador, so a P1 is never left unseen."""
-    if ticket.group is None:
-        return list(User.objects.filter(role=Role.COORDINADOR, is_active=True).order_by("pk"))
-    return [ticket.group.coordinator, *group_members(ticket.group)]
+    return [*_coordinators(ticket), *group_members(ticket.group)]
 
 
 def notify_p1(ticket: Ticket, by: User | None, *, exclude: Iterable[User | None] = ()) -> None:
@@ -116,3 +116,33 @@ def notify_priority_forced(ticket: Ticket, old_priority: str, by: User) -> None:
         notify([ticket.assignee], E.TICKET_PRIORITY_FORCED, ticket, by, ticket_context(ticket))
     if became_p1(old_priority, ticket.priority):
         notify_p1(ticket, by, exclude=[ticket.assignee])
+
+
+# --- SLA (SLA-01; spec 2.4, 10.4) -------------------------------------------------------------
+
+
+def _sla_context(ticket: Ticket, kind: SlaKind) -> dict[str, Any]:
+    target = _("primera respuesta") if kind == "response" else _("resolución")
+    return {**ticket_context(ticket), "sla": {"meta": target}}
+
+
+def _coordinators(ticket: Ticket) -> list[User]:
+    """The coordinator of the ticket's group; without a group, every active Coordinador."""
+    if ticket.group is None:
+        return list(User.objects.filter(role=Role.COORDINADOR, is_active=True).order_by("pk"))
+    return [ticket.group.coordinator]
+
+
+def notify_sla_warning(ticket: Ticket, kind: SlaKind) -> None:
+    """75 % of a target consumed: the assigned agent or, without one, the available members
+    of the group (spec 10.4 "SLA al 75 %"). Sent by the system."""
+    recipients = [ticket.assignee] if ticket.assignee is not None else group_members(ticket.group)
+    notify(recipients, E.SLA_WARNING, ticket, None, _sla_context(ticket, kind))
+
+
+def notify_sla_breached(ticket: Ticket, kind: SlaKind, by: User | None = None) -> None:
+    """A target was breached: the assigned agent and the group's coordinator, the
+    hierarchical escalation of spec 2.4 (spec 10.4 "SLA incumplido"). ``by`` is who caused
+    it (a priority change) or ``None`` when ``check_sla`` found it; ``notify`` skips ``by``."""
+    agent = [ticket.assignee] if ticket.assignee is not None else []
+    notify([*agent, *_coordinators(ticket)], E.SLA_BREACHED, ticket, by, _sla_context(ticket, kind))

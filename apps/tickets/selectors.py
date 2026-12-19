@@ -54,9 +54,11 @@ from apps.staff.selectors import available_members
 from apps.tickets.models import (
     FINAL_STATUSES,
     OPEN_STATUSES,
+    RUNNING_STATUSES,
     EventField,
     MessageKind,
     SavedFilter,
+    SlaKind,
     Ticket,
     TicketAssignment,
     TicketEvent,
@@ -283,7 +285,6 @@ def resolve_priority(
 # --- SLA indicator (spec 6.5; TKT-07) --------------------------------------------------------
 
 SlaState = Literal["ok", "warning", "breached", "paused"]
-SlaKind = Literal["response", "resolution"]
 WARNING_FRACTION = 0.25  # amber with 25 % or less of the target left (TKT-07)
 
 
@@ -446,9 +447,12 @@ def _view_condition(user: UserLike, view: TicketView, now: dt.datetime) -> Q:
         own_groups = SupportGroup.objects.filter(members__user_id=user.pk).values("pk")
         return condition & Q(group_id__in=own_groups)
     if view == TicketView.DUE:
-        return running & Q(resolution_warn_at__lte=now, resolution_due__gt=now)
+        return running & Q(
+            resolution_warn_at__lte=now, resolution_due__gt=now, resolution_breached=False
+        )
     if view == TicketView.BREACHED:
-        return running & Q(resolution_due__lte=now)
+        # A breach is permanent (spec 10.3 rule 6): a later, lower priority does not hide it.
+        return running & (Q(resolution_due__lte=now) | Q(resolution_breached=True))
     return Q()  # ALL, REQUESTS: everything visible
 
 
@@ -484,8 +488,9 @@ def list_tickets(
 
     - mine: open, assigned to the user.
     - unassigned: open, without agent; an Agente only those of their groups.
-    - due: open and not En espera, ``resolution_warn_at <= now < resolution_due``.
-    - breached: open and not En espera, ``resolution_due <= now``.
+    - due: open and not En espera, ``resolution_warn_at <= now < resolution_due``, not
+      marked as breached.
+    - breached: open and not En espera, ``resolution_due <= now`` or marked as breached.
     - all / requests: everything visible.
 
     due and breached go by deadline (most urgent first); the rest newest first. The
@@ -534,3 +539,77 @@ def saved_filters_for(user: UserLike) -> QuerySet[SavedFilter]:
     if not is_active_user(user):
         return SavedFilter.objects.none()
     return SavedFilter.objects.filter(user_id=user.pk).order_by("name", "pk")
+
+
+# --- SLA control and automatic closing (SLA-01; spec 10.2) ----------------------------------
+
+SLA_BATCH_SIZE = 200
+# What a sweep of check_sla sets: the 75 % warning or the breach (100 %).
+SlaMark = Literal["warning", "breach"]
+
+
+def sla_condition(kind: SlaKind, mark: SlaMark, now: dt.datetime) -> Q:
+    """Tickets whose 75 % warning or breach of ``kind`` is due at ``now`` and not yet marked.
+
+    The response clock runs in every open state, En espera included (spec 10.3 rule 3);
+    the resolution clock only while not paused. Each condition matches one of the partial
+    indexes of ``Ticket.Meta`` (``tickets_sla_*``). A breached target gets no 75 % warning.
+    The service locks each ticket with the same condition, so it is checked again under lock.
+    """
+    if kind == "response":
+        condition = (
+            Q(status__in=OPEN_STATUSES)
+            & Q(first_response_at__isnull=True)
+            & Q(response_breached=False)
+        )
+        if mark == "warning":
+            return condition & Q(response_warned_at__isnull=True, response_warn_at__lte=now)
+        return condition & Q(response_due__lte=now)
+    condition = Q(status__in=RUNNING_STATUSES) & Q(resolution_breached=False)
+    if mark == "warning":
+        return condition & Q(resolution_warned_at__isnull=True, resolution_warn_at__lte=now)
+    return condition & Q(resolution_due__lte=now)
+
+
+def sla_candidates(
+    kind: SlaKind,
+    mark: SlaMark,
+    now: dt.datetime,
+    *,
+    exclude: Iterable[int] = (),
+    limit: int = SLA_BATCH_SIZE,
+) -> list[int]:
+    """IDs of the next batch for ``check_sla``, oldest instant first (spec 10.2).
+
+    ``exclude`` leaves out the tickets already seen in this run (for instance, locked by
+    another transaction), so a run always ends.
+    """
+    if kind == "response":
+        order = "response_warn_at" if mark == "warning" else "response_due"
+    else:
+        order = "resolution_warn_at" if mark == "warning" else "resolution_due"
+    return list(
+        Ticket.objects.filter(sla_condition(kind, mark, now))
+        .exclude(pk__in=list(exclude))
+        .order_by(order, "pk")
+        .values_list("pk", flat=True)[:limit]
+    )
+
+
+def auto_close_candidates(
+    resolved_before: dt.datetime,
+    *,
+    exclude: Iterable[int] = (),
+    limit: int = SLA_BATCH_SIZE,
+) -> list[int]:
+    """IDs of Resuelto tickets resolved at or before ``resolved_before`` (spec 2.5 rule 2).
+
+    A safe pre-filter on the partial index ``tickets_resolved_at_idx``: business time never
+    runs faster than real time, so the exact business-day check is done per ticket.
+    """
+    return list(
+        Ticket.objects.filter(status=TicketStatus.RESOLVED, resolved_at__lte=resolved_before)
+        .exclude(pk__in=list(exclude))
+        .order_by("resolved_at", "pk")
+        .values_list("pk", flat=True)[:limit]
+    )

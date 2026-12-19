@@ -235,6 +235,7 @@ def ticket_detail(request: HttpRequest, number: str) -> HttpResponse:
         "timeline": ticket_timeline(user, ticket),
         "open_form": open_form,
         "can_take": can(user, TAKE_TICKET, ticket),
+        "can_create": can(user, CREATE_TICKET),  # SLA-01: link of the closed-ticket notice
         "can_assign": can_assign,
         "can_escalate": can_escalate,
         "take_form": TakeForm(initial={"version": ticket.version}),

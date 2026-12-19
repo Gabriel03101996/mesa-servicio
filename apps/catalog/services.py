@@ -10,6 +10,8 @@ from django.utils.translation import gettext as _
 from django_celery_beat.models import CrontabSchedule, PeriodicTask
 
 from apps.catalog.models import (
+    BUSINESS_CALENDAR_NAME,
+    CALENDAR_24X7_NAME,
     DEFAULT_NUMBER_DIGITS,
     BusinessCalendar,
     ClosureCode,
@@ -28,9 +30,6 @@ from apps.catalog.models import (
 )
 from apps.core.exceptions import BusinessRuleViolation
 from apps.core.services import BootstrapResult
-
-BUSINESS_CALENDAR_NAME = "Horario hábil"
-CALENDAR_24X7_NAME = "24x7"
 
 # Spec 2.4: Monday to Friday, 7:00 to 17:00.
 DEFAULT_WORK_HOURS: dict[str, list[list[str]]] = {
