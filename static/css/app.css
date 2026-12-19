@@ -174,3 +174,6 @@ body {
   opacity: 1;
   transition: opacity 200ms ease-in;
 }
+
+/* --- Notifications (NOT-01) ---------------------------------------------------------------- */
+.sd-notification-menu { width: min(24rem, 92vw); max-height: 70vh; overflow-y: auto; }

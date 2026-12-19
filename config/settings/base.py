@@ -324,6 +324,7 @@ CELERY_TASK_ROUTES = {
     "apps.accounts.tasks.send_activation_email": {"queue": "mail"},  # USR-01
     "apps.accounts.tasks.send_password_reset_email": {"queue": "mail"},  # USR-05
     "apps.tickets.tasks.send_public_reply_email": {"queue": "mail"},  # TKT-04
+    "apps.core.tasks.send_notification_email": {"queue": "mail"},  # NOT-01
     "apps.mailintake.tasks.*": {"queue": "mail"},
     "apps.reports.tasks.*": {"queue": "reports"},
 }

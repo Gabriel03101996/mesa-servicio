@@ -1,4 +1,4 @@
-"""Staff write services (PER-01, PER-05; spec 7.3 rules 1-2).
+"""Staff write services (PER-01, PER-05, USR-03 + NOT-01; spec 7.3 rules 1-2).
 
 The identity document and the personal phone never reach audit details or logs: audit
 events carry field names only (spec 12.4, 12.5).
@@ -23,8 +23,9 @@ from apps.catalog.models import Service
 from apps.core.audit import record_event
 from apps.core.exceptions import BusinessRuleViolation
 from apps.core.fields import blind_index, normalize_for_index
-from apps.core.models import AuditAction
+from apps.core.models import AuditAction, NotificationEvent
 from apps.core.permissions import ensure_can
+from apps.core.services import notify
 from apps.staff.models import (
     ABSENCE_OVERLAP_MESSAGE,
     LINKABLE_ROLES,
@@ -367,3 +368,27 @@ def cancel_absence(absence: Absence, *, by: User) -> Absence:
         AuditAction.ABSENCE_CANCELLED, actor=by, obj=locked, detail=_absence_audit_detail(locked)
     )
     return locked
+
+
+# --- Deactivated users (USR-03, NOT-01) ------------------------------------------------------
+
+
+def on_user_deactivated(*, user_id: int, by_id: int | None = None, **_data: object) -> None:
+    """Subscriber of ``user_deactivated`` (apps.core.events): USR-03 "se notifica al
+    coordinador". The coordinators of the person's active groups are told, never the one
+    who deactivated them; the link opens the staff record. Without a staff record the
+    person belongs to no group and nobody is notified.
+    """
+    member = StaffMember.objects.select_related("user").filter(user_id=user_id).first()
+    if member is None:
+        return
+    groups = member.groups.filter(is_active=True).select_related("coordinator").order_by("pk")
+    by = User.objects.filter(pk=by_id).first() if by_id is not None else None
+    name = (member.user.full_name if member.user else "") or member.full_name
+    notify(
+        [group.coordinator for group in groups],
+        NotificationEvent.USER_DEACTIVATED,
+        member,
+        by,
+        {"usuario": {"nombre": name}},
+    )

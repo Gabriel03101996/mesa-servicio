@@ -54,12 +54,20 @@ from .forms import (
     MFAVerifyForm,
     PasswordResetRequestForm,
     PasswordResetSetForm,
+    ProfileNotificationsForm,
     UserFilterForm,
     UserForm,
 )
 from .lockout import lockout_response
 from .models import User
-from .rules import CREATE_USER, DEACTIVATE_USER, EDIT_USER, LIST_USERS, RESET_MFA
+from .rules import (
+    CREATE_USER,
+    DEACTIVATE_USER,
+    EDIT_OWN_PROFILE,
+    EDIT_USER,
+    LIST_USERS,
+    RESET_MFA,
+)
 from .selectors import has_confirmed_mfa, list_users, user_from_uidb64
 from .services import (
     activate_user,
@@ -73,6 +81,7 @@ from .services import (
     resend_activation,
     reset_mfa,
     reset_password,
+    set_email_notifications,
     start_mfa_enrollment,
     update_user,
     verify_mfa,
@@ -502,3 +511,19 @@ def user_reset_mfa(request: HttpRequest, pk: int) -> HttpResponse:
         )
         return redirect("accounts:user_edit", pk=target.pk)
     return render(request, "accounts/user_reset_mfa.html", {"target": target})
+
+
+@login_required
+@permission_required(EDIT_OWN_PROFILE)
+def profile(request: HttpRequest) -> HttpResponse:
+    """NOT-01 "Mi perfil": the user's data (read only) and the email notifications switch."""
+    user = cast(User, request.user)
+    if request.method == "POST":
+        form = ProfileNotificationsForm(request.POST)
+        if form.is_valid():
+            set_email_notifications(user, form.cleaned_data["email_notifications"])
+            messages.success(request, _("Guardado"))
+            return redirect("profile")
+    else:
+        form = ProfileNotificationsForm(initial={"email_notifications": user.email_notifications})
+    return render(request, "accounts/profile.html", {"form": form})

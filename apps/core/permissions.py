@@ -71,6 +71,7 @@ ROLE_MODEL_PERMISSIONS: dict[Role, dict[str, tuple[str, ...]]] = {
         **dict.fromkeys(_ITIL_MODELS, _FULL),  # Configuración ITIL: C L E D
         **dict.fromkeys(_TICKET_MODELS, _READ),
         "core.auditevent": _READ,  # Bitácora: L X (insert-only)
+        "core.emailtemplate": _READ_EDIT,  # spec 9.3: created by bootstrap, never deleted
         "auth.group": _READ,  # roles are fixed; assigned from the user form
         "django_celery_beat.periodictask": _READ,
         "django_celery_beat.crontabschedule": _READ,

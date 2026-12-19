@@ -1,0 +1,20 @@
+{% load i18n %}{# NOT-01: content of the bell's menu: the latest 10, "Marcar todas como leídas" and "Ver todas". #}
+<div class="px-3 py-2 d-flex align-items-center justify-content-between gap-2">
+  <span class="fw-semibold">{% trans "Notificaciones" %}</span>
+  {% if unread %}
+  <form method="post" action="{% url 'core:notification_mark_all' %}" class="m-0"
+        hx-post="{% url 'core:notification_mark_all' %}" hx-target="#campana-menu" hx-swap="innerHTML">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-link btn-sm p-0">{% trans "Marcar todas como leídas" %}</button>
+  </form>
+  {% endif %}
+</div>
+<div class="dropdown-divider m-0"></div>
+{% for notification in notifications %}
+  {# csrf_token is passed by name: "only" leaves out the rest of the context. #}
+  {% include "core/notifications/_item.html" with notification=notification button_class="dropdown-item py-2" csrf_token=csrf_token only %}
+{% empty %}
+  <p class="px-3 py-3 mb-0 text-body-secondary small">{% trans "No tiene notificaciones. Aquí verá los tickets que le asignen y otras novedades." %}</p>
+{% endfor %}
+<div class="dropdown-divider m-0"></div>
+<a class="dropdown-item text-center py-2" href="{% url 'core:notification_list' %}">{% trans "Ver todas" %}</a>

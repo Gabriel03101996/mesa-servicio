@@ -5,8 +5,8 @@ existing rows (role groups only receive the table permissions they lack). Everyt
 in one transaction; ``--dry-run`` runs the same steps and rolls them back, so the counts it
 prints are exact. Exits with code 1 if the ITIL configuration is still incomplete.
 
-Apps above catalog add their steps through ``apps.core.bootstrap`` (spec 7.3 rule 4).
-Mail templates (spec 14.3) are not loaded yet: their model does not exist.
+Apps above catalog add their steps through ``apps.core.bootstrap`` (spec 7.3 rule 4); core
+registers there the mail templates of the notifications (spec 14.3, NOT-01).
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ class Command(BaseCommand):
     help = (
         "Carga inicial: roles y permisos, calendarios y festivos, matriz de prioridad, "
         "política de SLA, códigos de cierre, tipos de ticket, política de numeración, "
-        "tarea de festivos y entidad por identificar. "
+        "tarea de festivos, entidad por identificar y plantillas de correo de avisos. "
         "Solo crea lo que falta."
     )
 

@@ -33,6 +33,13 @@ def mocked_reply_email() -> Iterator[MagicMock]:
         yield task
 
 
+@pytest.fixture(autouse=True)
+def mocked_notification_email() -> Iterator[MagicMock]:
+    """The Celery task of notification emails (NOT-01), so ``.delay`` never needs a broker."""
+    with patch("apps.core.services.send_notification_email") as task:
+        yield task
+
+
 @dataclass
 class Thread:
     """A ticket of N1 in progress, assigned to ``desk.agent``, whose requester is the

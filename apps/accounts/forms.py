@@ -330,3 +330,17 @@ class MFAVerifyForm(forms.Form):
             attrs={"class": "form-control", "autocomplete": "one-time-code", "autofocus": True}
         ),
     )
+
+
+class ProfileNotificationsForm(forms.Form):
+    """NOT-01 "Mi perfil": the switch of the email notifications."""
+
+    email_notifications = forms.BooleanField(
+        label=_("Recibir avisos por correo"),
+        required=False,
+        help_text=_(
+            "Las notificaciones siempre aparecen en la campana; con esta opción también le "
+            "llegan por correo."
+        ),
+        widget=forms.CheckboxInput(attrs={"class": "form-check-input", "role": "switch"}),
+    )

@@ -28,7 +28,13 @@ from django_otp.plugins.otp_static.models import StaticDevice, StaticToken
 from django_otp.plugins.otp_totp.models import TOTPDevice
 
 from apps.accounts.models import Contact, User, UserManager
-from apps.accounts.rules import CREATE_USER, DEACTIVATE_USER, EDIT_USER, RESET_MFA
+from apps.accounts.rules import (
+    CREATE_USER,
+    DEACTIVATE_USER,
+    EDIT_OWN_PROFILE,
+    EDIT_USER,
+    RESET_MFA,
+)
 from apps.accounts.selectors import find_user_by_email, is_pending_activation, is_reset_eligible
 from apps.accounts.tasks import send_activation_email, send_password_reset_email
 from apps.accounts.tokens import password_reset_token_generator
@@ -381,9 +387,9 @@ def deactivate_user(user: User, by: User, reason: str = "") -> User:
     locked.is_active = False
     locked.save(update_fields=update_fields)
     record_event(AuditAction.USER_DEACTIVATED, actor=by, obj=locked, detail={"reason": reason})
-    # USR-03: the tickets app returns the user's open tickets to their group queue (it
-    # subscribes to this event; accounts never imports tickets, spec 7.3 rule 4).
-    # TODO(10.4): notify the Coordinador when core.Notification exists.
+    # USR-03: the tickets app returns the user's open tickets to their group queue and the
+    # staff app notifies the Coordinador of their groups (NOT-01); both subscribe to this
+    # event, since accounts imports neither (spec 7.3 rule 4).
     publish(USER_DEACTIVATED, user_id=locked.pk, by_id=by.pk)
     return locked
 
@@ -712,3 +718,15 @@ def get_or_create_own_contact(user: User) -> Contact:
     existing.updated_by = user
     existing.save(update_fields=["user", "updated_by", "updated_at"])
     return existing
+
+
+@transaction.atomic
+def set_email_notifications(user: User, enabled: bool) -> User:
+    """NOT-01, spec 10.4: the user turns the email copy of their notifications on or off
+    ("Mi perfil"). The bell keeps every notification either way."""
+    ensure_can(user, EDIT_OWN_PROFILE)
+    locked = User.objects.select_for_update().get(pk=user.pk)
+    if locked.email_notifications != enabled:
+        locked.email_notifications = enabled
+        locked.save(update_fields=["email_notifications"])
+    return locked

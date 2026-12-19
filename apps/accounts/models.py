@@ -62,6 +62,12 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_staff = models.BooleanField(_("acceso al administrador"), default=False)
     date_joined = models.DateTimeField(_("fecha de registro"), default=timezone.now)
     phone = models.CharField(_("teléfono"), max_length=30, blank=True)
+    # NOT-01, spec 10.4: the user's own choice in "Mi perfil"; the bell is always on.
+    email_notifications = models.BooleanField(
+        _("avisos por correo"),
+        default=True,
+        help_text=_("Recibir por correo los avisos de la campana."),
+    )
     # Empty only for superusers (role_required_ck). Changed only through assign_role.
     role = models.CharField(_("rol"), max_length=20, choices=Role.choices, blank=True, default="")
     entity = models.ForeignKey(

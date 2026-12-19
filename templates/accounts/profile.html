@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Mi perfil" %} · {{ block.super }}{% endblock %}
+{% block content %}
+<h1 class="sd-page-title mb-3">{% trans "Mi perfil" %}</h1>
+
+<div class="sd-form-narrow">
+  <dl class="row mb-4">
+    <dt class="col-sm-4">{% trans "Nombre" %}</dt>
+    <dd class="col-sm-8">{{ user.full_name|default:"—" }}</dd>
+    <dt class="col-sm-4">{% trans "Correo electrónico" %}</dt>
+    <dd class="col-sm-8">{{ user.email }}</dd>
+    <dt class="col-sm-4">{% trans "Rol" %}</dt>
+    <dd class="col-sm-8">{% if user.role %}{{ user.get_role_display }}{% elif user.is_superuser %}{% trans "Superusuario" %}{% else %}—{% endif %}</dd>
+  </dl>
+
+  {# NOT-01: the view calls services.set_email_notifications. #}
+  <h2 class="sd-block-title">{% trans "Avisos" %}</h2>
+  <form method="post" novalidate>
+    {% csrf_token %}
+    <div class="form-check form-switch mb-3">
+      {{ form.email_notifications }}
+      <label class="form-check-label" for="{{ form.email_notifications.id_for_label }}">{{ form.email_notifications.label }}</label>
+      <div class="form-text" id="{{ form.email_notifications.auto_id }}_helptext">{{ form.email_notifications.help_text }}</div>
+    </div>
+    {% trans "Guardar" as save_label %}
+    {% include "components/button.html" with label=save_label icon="check-lg" only %}
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,11 @@
+{% load i18n %}{# NOT-01: one notification; the click marks it as read and opens the object (POST). Include it passing csrf_token. #}
+<form method="post" action="{% url 'core:notification_open' notification.pk %}" class="m-0">
+  {% csrf_token %}
+  <button type="submit" class="{{ button_class }} text-start w-100{% if not notification.read_at %} fw-semibold{% endif %}">
+    <span class="d-block text-wrap">{{ notification.title }}</span>
+    <span class="d-flex gap-2 align-items-center small text-body-secondary">
+      <time datetime="{{ notification.created_at|date:'c' }}">{{ notification.created_at|date:"d/m/Y H:i" }}</time>
+      {% if not notification.read_at %}<span class="badge text-bg-primary"><i class="bi bi-circle-fill" aria-hidden="true"></i> {% trans "No leída" %}</span>{% endif %}
+    </span>
+  </button>
+</form>

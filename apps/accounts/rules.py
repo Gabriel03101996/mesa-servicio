@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from apps.core.permissions import Role, UserLike, has_role, register_rule
+from apps.core.permissions import Role, UserLike, has_role, is_active_user, register_rule
 
 LIST_USERS = "accounts.list_users"
 CREATE_USER = "accounts.create_user"
 EDIT_USER = "accounts.edit_user"
 DEACTIVATE_USER = "accounts.deactivate_user"
 RESET_MFA = "accounts.reset_mfa"
+EDIT_OWN_PROFILE = "accounts.edit_own_profile"
 
 
 def can_list_users(user: UserLike, obj: Any = None) -> bool:
@@ -46,9 +47,15 @@ def can_reset_mfa(user: UserLike, obj: Any = None) -> bool:
     return obj.pk != user.pk and not obj.is_superuser
 
 
+def can_edit_own_profile(user: UserLike, obj: Any = None) -> bool:
+    """NOT-01: every active user keeps their own preferences ("Mi perfil")."""
+    return is_active_user(user)
+
+
 def register_rules() -> None:
     register_rule(LIST_USERS, can_list_users)
     register_rule(CREATE_USER, can_create_user)
     register_rule(EDIT_USER, can_edit_user)
     register_rule(DEACTIVATE_USER, can_deactivate_user)
     register_rule(RESET_MFA, can_reset_mfa)
+    register_rule(EDIT_OWN_PROFILE, can_edit_own_profile)

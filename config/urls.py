@@ -14,6 +14,7 @@ from apps.accounts.views import (
     password_reset_complete,
     password_reset_confirm,
     password_reset_done,
+    profile,
     sign_out,
 )
 from apps.core.error_views import preview_error
@@ -38,6 +39,10 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("personal/", include("apps.staff.urls")),
     # TKT-01, TKT-02: new ticket and ticket record.
     path("tickets/", include("apps.tickets.urls")),
+    # NOT-01: notifications of the bell.
+    path("notificaciones/", include("apps.core.urls")),
+    # NOT-01: the user's own profile (email notifications).
+    path("perfil/", profile, name="profile"),
     # USR-01: public page of the activation link emailed to a new user.
     path("activar/<str:uidb64>/<str:token>/", activate, name="activate"),
     # USR-05: public password reset (link valid 1 hour, single use).

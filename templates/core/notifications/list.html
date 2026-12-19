@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Notificaciones" %} · {{ block.super }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <h1 class="sd-page-title mb-0">{% trans "Notificaciones" %}</h1>
+  {% if unread %}
+  <form method="post" action="{% url 'core:notification_mark_all' %}" class="m-0">
+    {% csrf_token %}
+    {% trans "Marcar todas como leídas" as mark_label %}
+    {% include "components/button.html" with label=mark_label icon="check2-all" variant="primary" only %}
+  </form>
+  {% endif %}
+</div>
+
+{% if notifications %}
+<div class="list-group mb-3">
+  {% for notification in notifications %}
+    {# csrf_token is passed by name: "only" leaves out the rest of the context. #}
+    {% include "core/notifications/_item.html" with notification=notification button_class="list-group-item list-group-item-action py-3" csrf_token=csrf_token only %}
+  {% endfor %}
+</div>
+{% if page_obj.has_other_pages %}
+<nav aria-label="{% trans 'Páginas de notificaciones' %}">
+  <ul class="pagination">
+    {% if page_obj.has_previous %}<li class="page-item"><a class="page-link" href="?page={{ page_obj.previous_page_number }}">{% trans "Anterior" %}</a></li>{% endif %}
+    <li class="page-item disabled"><span class="page-link">{% blocktrans with n=page_obj.number total=page_obj.paginator.num_pages %}Página {{ n }} de {{ total }}{% endblocktrans %}</span></li>
+    {% if page_obj.has_next %}<li class="page-item"><a class="page-link" href="?page={{ page_obj.next_page_number }}">{% trans "Siguiente" %}</a></li>{% endif %}
+  </ul>
+</nav>
+{% endif %}
+{% else %}
+  {% trans "No tiene notificaciones" as empty_title %}
+  {% trans "Aquí aparecerán los tickets que le asignen, las respuestas de los solicitantes y otros avisos de la mesa de servicio." as empty_text %}
+  {% include "components/empty_state.html" with title=empty_title text=empty_text icon="bell" only %}
+{% endif %}
+{% endblock %}

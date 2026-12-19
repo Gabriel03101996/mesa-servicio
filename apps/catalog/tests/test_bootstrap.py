@@ -31,6 +31,7 @@ from apps.catalog.models import (
     TicketType,
     Urgency,
 )
+from apps.core.models import EmailTemplate
 from apps.core.permissions import ROLE_MODEL_PERMISSIONS, Role
 from apps.core.services import ensure_role_groups
 
@@ -61,6 +62,7 @@ COUNTED = (
     NumberingPolicy,
     PeriodicTask,
     CrontabSchedule,
+    EmailTemplate,
 )
 # Report sections of a run on 2026-06-15 (see the june_2026 fixture).
 SECTIONS = {
@@ -75,6 +77,7 @@ SECTIONS = {
     "Política de numeración 2026",  # TKT-01
     "Tareas periódicas",
     "Entidad por identificar",  # CON-01, registered through apps.core.bootstrap
+    "Plantillas de correo de avisos",  # NOT-01, registered through apps.core.bootstrap
 }
 SECTION_LINE = re.compile(
     r"^(?P<name>[^:]+): (?P<counts>\d+ (?:creados|se crearían), \d+ ya existían)"
@@ -136,8 +139,10 @@ def test_cfg02_empty_database_ends_complete() -> None:
         "NumberingPolicy": 1,
         "PeriodicTask": 1,
         "CrontabSchedule": 1,
+        "EmailTemplate": 10,  # NOT-01: one per notification event
     }
     assert "Roles: 5 creados, 0 ya existían" in out
+    assert "Plantillas de correo de avisos: 10 creados, 0 ya existían" in out
     assert f"Festivos 2026-2027: {official} creados, 0 ya existían" in out
 
 
@@ -314,6 +319,8 @@ def test_cfg02_permissions_of_each_role() -> None:
         "accounts.change_user",
         "accounts.view_user",
         "core.view_auditevent",
+        "core.change_emailtemplate",  # NOT-01: created by bootstrap, never added or deleted
+        "core.view_emailtemplate",
         "auth.view_group",
         "django_celery_beat.view_periodictask",
         "django_celery_beat.view_crontabschedule",

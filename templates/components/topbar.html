@@ -22,10 +22,21 @@
     {% can_create_ticket as show_new_ticket %}
     {% if show_new_ticket %}<a href="{% url 'tickets:create' %}" class="btn btn-primary" data-new-ticket>{% trans "Nuevo ticket" %}</a>{% endif %}
 
-    <button type="button" class="btn btn-link text-body p-2" disabled>
-      <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 16a2 2 0 0 0 2-2H6a2 2 0 0 0 2 2M8 1.92l-.8.16A4 4 0 0 0 4 6c0 .63-.13 2.2-.46 3.74-.16.77-.38 1.57-.67 2.26h10.26c-.29-.69-.5-1.49-.67-2.26C12.13 8.2 12 6.63 12 6a4 4 0 0 0-3.2-3.92zM14.22 12c.22.45.48.8.78 1H1c.3-.2.56-.55.78-1C2.68 10.2 3 6.88 3 6c0-2.42 1.72-4.44 4-4.9V1a1 1 0 0 1 2 0v.1A5 5 0 0 1 13 6c0 .88.32 4.2 1.22 6"/></svg>
-      <span class="visually-hidden">{% trans "Notificaciones" %}</span>
-    </button>
+    {% comment %}NOT-01: the bell. The counter refreshes on load, every 60 s and after "Marcar todas"; the
+       menu (latest 10) is loaded when it opens.{% endcomment %}
+    <div class="dropdown" id="campana">
+      <button type="button" class="btn btn-link text-body p-2 position-relative" data-bs-toggle="dropdown"
+              data-bs-auto-close="outside" aria-expanded="false" aria-controls="campana-menu"
+              hx-get="{% url 'core:notification_menu' %}" hx-trigger="show.bs.dropdown" hx-target="#campana-menu" hx-swap="innerHTML">
+        <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 16a2 2 0 0 0 2-2H6a2 2 0 0 0 2 2M8 1.92l-.8.16A4 4 0 0 0 4 6c0 .63-.13 2.2-.46 3.74-.16.77-.38 1.57-.67 2.26h10.26c-.29-.69-.5-1.49-.67-2.26C12.13 8.2 12 6.63 12 6a4 4 0 0 0-3.2-3.92zM14.22 12c.22.45.48.8.78 1H1c.3-.2.56-.55.78-1C2.68 10.2 3 6.88 3 6c0-2.42 1.72-4.44 4-4.9V1a1 1 0 0 1 2 0v.1A5 5 0 0 1 13 6c0 .88.32 4.2 1.22 6"/></svg>
+        <span class="visually-hidden">{% trans "Notificaciones" %}</span>
+        <span id="campana-contador" hx-get="{% url 'core:notification_count' %}" hx-target="this"
+              hx-trigger="load, every 60s, notifications-changed from:body" hx-swap="innerHTML"></span>
+      </button>
+      <div id="campana-menu" class="dropdown-menu dropdown-menu-end p-0 sd-notification-menu">
+        <p class="px-3 py-3 mb-0 small text-body-secondary">{% trans "Cargando…" %}</p>
+      </div>
+    </div>
 
     <div class="dropdown">
       <button type="button" class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
@@ -34,6 +45,7 @@
       <ul class="dropdown-menu dropdown-menu-end">
         <li><span class="dropdown-item-text small text-body-secondary">{{ user.email }}</span></li>
         <li><hr class="dropdown-divider"></li>
+        <li><a class="dropdown-item" href="{% url 'profile' %}">{% trans "Mi perfil" %}</a></li>
         <li>
           {# Django 5 logs out only by POST. #}
           <form method="post" action="{% url 'logout' %}">

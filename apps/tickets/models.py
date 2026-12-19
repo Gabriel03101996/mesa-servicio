@@ -17,6 +17,7 @@ from django.contrib.postgres.search import SearchVectorField
 from django.core.exceptions import PermissionDenied
 from django.db import models
 from django.db.models import Q
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from simple_history.models import HistoricalRecords
@@ -212,6 +213,9 @@ class Ticket(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.number} · {self.subject}"
+
+    def get_absolute_url(self) -> str:
+        return reverse("tickets:detail", args=[self.number])
 
 
 def _append_only() -> NoReturn:

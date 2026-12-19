@@ -1,4 +1,4 @@
-"""Ticket write services (TKT-01, TKT-02, TKT-03, TKT-04, TKT-06, TKT-08, USR-03;
+"""Ticket write services (TKT-01, TKT-02, TKT-03, TKT-04, TKT-06, TKT-08, USR-03, NOT-01;
 spec 7.3 rule 2).
 
 ``create_ticket`` is the only way a ticket is born: web form, phone and, later, mail intake.
@@ -44,6 +44,14 @@ from apps.tickets.models import (
     TicketMessage,
     TicketStatus,
     TicketStatusChange,
+)
+from apps.tickets.notifications import (
+    became_p1,
+    notify_assignment,
+    notify_p1,
+    notify_priority_forced,
+    notify_requester_reply,
+    notify_resolved,
 )
 from apps.tickets.numbering import next_ticket_number
 from apps.tickets.rules import (
@@ -119,6 +127,7 @@ def create_ticket(
     - Deadlines: default SLA policy (spec 10.3 rule 1); contracts arrive with CON-02.
     - Warnings: 75 % of each target in business time (spec 2.4; TKT-07, TKT-08).
     - Number: yearly policy of T41a; initial ``TicketStatusChange``; audit event.
+    - A P1 notifies the group's coordinator and available members (NOT-01).
 
     Raises ``BusinessRuleViolation`` (inactive type or category, wrong channel, incomplete
     ITIL configuration) or ``ValidationError`` (duplicate contact).
@@ -171,6 +180,8 @@ def create_ticket(
         request=request,
         detail={"number": ticket.number, "priority": priority, "channel": str(channel)},
     )
+    if priority == Priority.P1:  # NOT-01, spec 10.4: "Ticket P1 creado", immediately
+        notify_p1(ticket, by)
     return ticket
 
 
@@ -359,6 +370,7 @@ def take_ticket(
         )
     change = change_assignment(locked, by, locked.version, group=locked.group, assignee=by)
     _record_assignment(change, AssignmentKind.TAKE, by, request=request)
+    notify_assignment(change, AssignmentKind.TAKE, by)
     return change.ticket
 
 
@@ -387,6 +399,7 @@ def assign_ticket(
         )
     change = change_assignment(locked, by, locked.version, group=group, assignee=user)
     _record_assignment(change, AssignmentKind.ASSIGN, by, request=request)
+    notify_assignment(change, AssignmentKind.ASSIGN, by)
     return change.ticket
 
 
@@ -433,6 +446,7 @@ def escalate_ticket(
         locked, by, locked.version, group=to_group, assignee=user, reason=reason
     )
     _record_assignment(change, AssignmentKind.ESCALATE, by, reason=reason, request=request)
+    notify_assignment(change, AssignmentKind.ESCALATE, by)
     return change.ticket
 
 
@@ -553,7 +567,8 @@ def add_public_reply(
 ) -> TicketMessage:
     """TKT-04: public reply of the staff or of the Solicitante whose ticket it is.
 
-    Sent by email to the requester (never back to them when they wrote it). Raises
+    Sent by email to the requester (never back to them when they wrote it); a reply of the
+    requester notifies their agent or, without one, the group (NOT-01). Raises
     ``PermissionDenied``, ``ConcurrencyConflict`` or ``BusinessRuleViolation``.
     """
     ensure_can(author, REPLY_PUBLIC)
@@ -570,6 +585,8 @@ def add_public_reply(
         request=request,
         detail={"number": locked.number, "message": message.pk},
     )
+    if locked.requester.user_id == author.pk:
+        notify_requester_reply(locked, author)
     return message
 
 
@@ -648,6 +665,7 @@ def force_priority(
 
     The priority is marked as forced, so impact and urgency no longer change it; deadlines
     and 75 % warnings are recalculated from the creation, minus pauses (spec 10.3 rule 4).
+    The agent is notified, and the group too when it becomes P1 (NOT-01).
     """
     ensure_can(by, FORCE_PRIORITY)
     justification = justification.strip()
@@ -683,6 +701,7 @@ def force_priority(
         request=request,
         detail={"number": locked.number, "from": old, "to": priority},
     )
+    notify_priority_forced(locked, old, by)  # NOT-01: the agent; P1 also the group
     return locked
 
 
@@ -738,6 +757,8 @@ def update_classification(
             "to": {"impact": impact, "urgency": urgency, "priority": locked.priority},
         },
     )
+    if became_p1(before["priority"], locked.priority):  # NOT-01, spec 10.4
+        notify_p1(locked, by)
     return locked
 
 
@@ -788,6 +809,7 @@ def change_status(
         _post_public_reply(result, by, result.resolution_note, None, now)
         if result.first_response_at != responded:
             result.save(update_fields=["first_response_at"])
+        notify_resolved(result, by)  # NOT-01: only the bell; the note went by email (T46)
     record_event(
         AuditAction.TICKET_STATUS_CHANGED,
         actor=by,
