@@ -15,6 +15,7 @@ from apps.staff.models import (
     AbsenceKind,
     CategoryRouting,
     StaffMember,
+    StaffStatus,
     SupportGroup,
     SupportLevel,
 )
@@ -39,6 +40,14 @@ class StaffMemberFactory(factory.django.DjangoModelFactory[StaffMember]):
     position = "Analista de soporte"
     level = SupportLevel.N1
     hire_date = dt.date(2025, 1, 15)
+    status = StaffStatus.ACTIVE
+    # PER-04: a retired record carries a date and a reason (database constraint).
+    retired_on = factory.LazyAttribute(
+        lambda o: o.hire_date if o.status == StaffStatus.RETIRED else None
+    )
+    retirement_reason = factory.LazyAttribute(
+        lambda o: "Retiro de prueba" if o.status == StaffStatus.RETIRED else ""
+    )
 
 
 class CategoryRoutingFactory(factory.django.DjangoModelFactory[CategoryRouting]):

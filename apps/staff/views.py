@@ -18,18 +18,29 @@ from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 from django.views.generic import FormView, UpdateView
 
+from apps.core.exceptions import BusinessRuleViolation
 from apps.core.mixins import DomainErrorFormMixin
 from apps.core.permissions import PermissionRequiredMixin, can, permission_required
 
-from .forms import AbsenceForm, StaffFilterForm, StaffMemberForm
+from .forms import AbsenceForm, RetirementForm, StaffFilterForm, StaffMemberForm
 from .models import Absence, StaffMember, StaffStatus
-from .rules import CREATE_MEMBER, EDIT_MEMBER, LIST_MEMBERS, MANAGE_ABSENCES, VIEW_SENSITIVE
+from .rules import (
+    CREATE_MEMBER,
+    EDIT_MEMBER,
+    LIST_MEMBERS,
+    MANAGE_ABSENCES,
+    PREPARE_RETIREMENT,
+    RETIRE_MEMBER,
+    VIEW_SENSITIVE,
+)
 from .selectors import (
+    bogota_date,
     list_staff,
     mask_sensitive,
+    pending_work_of,
     staff_with_relations,
     upcoming_absences,
     with_absent_until,
@@ -40,8 +51,10 @@ from .services import (
     create_absence,
     create_staff_member,
     record_document_search,
+    retire_staff_member,
     reveal_sensitive_value,
     update_staff_member,
+    validate_retirement,
 )
 
 MEMBERS_PER_PAGE = 25  # PER-03
@@ -141,10 +154,14 @@ def member_detail(request: HttpRequest, pk: int) -> HttpResponse:
     context = {
         "member": member,
         "can_edit": can(request.user, EDIT_MEMBER, member),
+        "can_retire": (
+            member.status == StaffStatus.ACTIVE and can(request.user, PREPARE_RETIREMENT, member)
+        ),
         "can_manage_absences": can_manage_absences,
         "can_add_absence": can_manage_absences and member.status == StaffStatus.ACTIVE,
         "absences": list(upcoming_absences(member)) if can_manage_absences else [],
         "show_absence_details": can(request.user, VIEW_SENSITIVE, member),
+        "show_retirement_reason": can(request.user, VIEW_SENSITIVE, member),
         "sensitive_items": (
             sensitive_items(request, member) if can(request.user, VIEW_SENSITIVE, member) else []
         ),
@@ -279,3 +296,105 @@ def absence_cancel(request: HttpRequest, pk: int, absence_pk: int) -> HttpRespon
         "show_absence_details": can(request.user, VIEW_SENSITIVE, absence.staff_member),
     }
     return render(request, "staff/absence_cancel.html", context)
+
+
+# --- Retirement wizard (PER-04) -------------------------------------------------------------
+
+# Name of the submit button of each step: what the posted form asks for.
+RETIRE_REVIEW = "revisar"  # step 1 → step 2
+RETIRE_CONTINUE = "continuar"  # step 2 → step 3
+RETIRE_CONFIRM = "confirmar"  # step 3 → retirement
+RETIRE_BACK = "volver"  # back to step 1, keeping the values
+
+
+def _retire_context(
+    request: HttpRequest, member: StaffMember, form: RetirementForm, step: int, error: str = ""
+) -> dict[str, Any]:
+    pending = pending_work_of(member) if step == 2 else []
+    return {
+        "member": member,
+        "form": form,
+        "step": step,
+        "pending": pending,
+        "error": error,
+        "can_confirm": can(request.user, RETIRE_MEMBER, member),
+        "show_reason": can(request.user, VIEW_SENSITIVE, member),
+    }
+
+
+@login_required
+@never_cache
+@permission_required(PREPARE_RETIREMENT)
+def member_retire(request: HttpRequest, pk: int) -> HttpResponse:
+    """PER-04: retirement wizard. Stateless: date and reason travel as hidden fields and are
+    validated again in every step.
+
+    1. Date and reason (``validate_retirement``, nothing is written).
+    2. Open work per provider (``collect_pending_work``); each item loads, in place, the
+       provider's action that resolves it. "Continuar" only without pending work.
+    3. Summary; "Confirmar" only for the Administrador (``staff.retire_member``), who calls
+       ``retire_staff_member``. That service checks the pending work again.
+    """
+    member = get_object_or_404(StaffMember.objects.select_related("user"), pk=pk)
+    if member.status != StaffStatus.ACTIVE:
+        messages.info(request, _("Esta ficha ya está retirada."))
+        return redirect("staff:member_detail", pk=member.pk)
+    if request.method != "POST":
+        form = RetirementForm(initial={"retired_on": bogota_date()})
+        return render(
+            request, "staff/member_retire.html", _retire_context(request, member, form, 1)
+        )
+
+    form = RetirementForm(request.POST)
+    action = request.POST.get("accion", RETIRE_REVIEW)
+    if action == RETIRE_BACK or not form.is_valid():
+        form.is_valid()  # show the errors, if any, in step 1
+        return render(
+            request, "staff/member_retire.html", _retire_context(request, member, form, 1)
+        )
+    try:
+        validate_retirement(member, **form.cleaned_data)
+    except ValidationError as exc:
+        form.add_error(None, exc)
+        return render(
+            request, "staff/member_retire.html", _retire_context(request, member, form, 1)
+        )
+
+    step = 2
+    error = ""
+    if action in (RETIRE_CONTINUE, RETIRE_CONFIRM) and not pending_work_of(member):
+        step = 3
+    elif action != RETIRE_REVIEW:
+        error = _("Todavía hay trabajo pendiente: reasígnelo antes de continuar.")
+    if step == 3 and action == RETIRE_CONFIRM:
+        try:
+            retire_staff_member(
+                member,
+                by=request.user,  # type: ignore[arg-type]
+                request=request,
+                **form.cleaned_data,
+            )
+        except BusinessRuleViolation as exc:
+            # A business refusal keeps the wizard and its values: pending work that
+            # appeared meanwhile goes back to step 2; any other refusal stays in step 3.
+            step = 2 if exc.code == "pending_work" else 3
+            error = exc.user_message
+        else:
+            messages.success(
+                request,
+                _("%(name)s quedó retirado.") % {"name": member.full_name},
+            )
+            return redirect("staff:member_detail", pk=member.pk)
+    context = _retire_context(request, member, form, step, error)
+    return render(request, "staff/member_retire.html", context)
+
+
+@login_required
+@require_GET
+@never_cache
+@permission_required(PREPARE_RETIREMENT)
+def member_retire_pending(request: HttpRequest, pk: int) -> HttpResponse:
+    """PER-04: htmx fragment of step 2, reloaded after each item is resolved."""
+    member = get_object_or_404(StaffMember.objects.select_related("user"), pk=pk)
+    context = {"member": member, "pending": pending_work_of(member), "oob": True}
+    return render(request, "staff/_pending_work.html", context)

@@ -70,6 +70,7 @@ class AuditAction(models.TextChoices):
     REJECTED_INBOX_ACTION = "rejected_inbox_action", _("Acción en bandeja de rechazados")
     STAFF_CREATED = "staff_created", _("Creación de ficha de personal")
     STAFF_UPDATED = "staff_updated", _("Edición de ficha de personal")
+    STAFF_RETIRED = "staff_retired", _("Retiro de personal")
     STAFF_DOCUMENT_SEARCHED = (
         "staff_document_searched",
         _("Búsqueda de personal por documento"),
@@ -80,7 +81,7 @@ class AuditAction(models.TextChoices):
     TICKET_TAKEN = "ticket_taken", _("Toma de ticket")
     TICKET_ASSIGNED = "ticket_assigned", _("Asignación de ticket")
     TICKET_ESCALATED = "ticket_escalated", _("Escalamiento de ticket")
-    TICKET_RELEASED = "ticket_released", _("Liberación de ticket de usuario desactivado")
+    TICKET_RELEASED = "ticket_released", _("Devolución de ticket a la cola del grupo")
     TICKET_PUBLIC_REPLY = "ticket_public_reply", _("Respuesta pública en ticket")
     TICKET_INTERNAL_NOTE = "ticket_internal_note", _("Nota interna en ticket")
     TICKET_STATUS_CHANGED = "ticket_status_changed", _("Cambio de estado de ticket")

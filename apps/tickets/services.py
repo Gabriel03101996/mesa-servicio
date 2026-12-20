@@ -1,5 +1,5 @@
 """Ticket write services (TKT-01, TKT-02, TKT-03, TKT-04, TKT-05, TKT-06, TKT-08, USR-03,
-NOT-01, SLA-01; spec 7.3 rule 2).
+PER-04, NOT-01, SLA-01; spec 7.3 rule 2).
 
 ``create_ticket`` is the only way a ticket is born: web form, phone and, later, mail intake.
 Attachments (TKT-05) come with the thread messages; those of the creation form arrive later.
@@ -482,6 +482,34 @@ def escalate_ticket(
     )
     _record_assignment(change, AssignmentKind.ESCALATE, by, reason=reason, request=request)
     notify_assignment(change, AssignmentKind.ESCALATE, by)
+    return change.ticket
+
+
+@transaction.atomic
+def release_ticket(
+    ticket: Ticket,
+    *,
+    by: User,
+    reason: str,
+    expected_version: int | None = None,
+    request: HttpRequest | None = None,
+) -> Ticket:
+    """PER-04 with TKT-03: Coordinador and Administrador take the agent off ``ticket``, which
+    goes back to its group's queue in Nuevo (the SLA pause of En espera is closed first,
+    workflow). Recorded as a release with ``reason``; the group's available members are told
+    (spec 10.4 "asignado a mi grupo sin agente").
+    """
+    locked = lock_ticket(ticket, _version(ticket, expected_version))
+    ensure_can(by, ASSIGN_TICKET, locked)
+    if locked.assignee_id is None:
+        raise BusinessRuleViolation(
+            _("El ticket ya está en la cola de su grupo, sin agente."), code="release_unassigned"
+        )
+    change = change_assignment(
+        locked, by, locked.version, group=locked.group, assignee=None, reason=reason
+    )
+    _record_assignment(change, AssignmentKind.RELEASE, by, reason=reason, request=request)
+    notify_assignment(change, AssignmentKind.RELEASE, by)
     return change.ticket
 
 

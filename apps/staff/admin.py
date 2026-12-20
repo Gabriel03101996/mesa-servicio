@@ -67,8 +67,12 @@ class StaffMemberAdmin(AuthorshipMixin, NoDeleteMixin, SimpleHistoryAdmin):
         "personal_phone",
         "hire_date",
         "status",
+        "retired_on",
+        "retirement_reason",
         "user",
     )
+    # PER-04: retiring goes only through the wizard (pending work, user deactivation, audit).
+    readonly_fields = ("status", "retired_on", "retirement_reason")
 
     def get_fields(self, request: HttpRequest, obj: Any = None) -> Sequence[Any]:
         fields: Sequence[Any] = super().get_fields(request, obj)

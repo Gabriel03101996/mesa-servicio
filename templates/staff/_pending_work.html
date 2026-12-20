@@ -1,0 +1,32 @@
+{% load i18n %}{% comment %}
+PER-04, step 2: open work per provider (apps.core.pending_work). Each item loads, in place,
+the action that resolves it (item.url, owned by the provider: staff names no route of
+another app). Reloaded after every resolved item (event "pendingWorkChanged").
+{% endcomment %}
+<div id="pending-work" hx-get="{% url 'staff:member_retire_pending' member.pk %}" hx-trigger="pendingWorkChanged from:body" hx-swap="outerHTML" aria-live="polite">
+  {% if pending %}
+    <h2 id="pending-work-title" class="sd-block-title">{% trans "Trabajo pendiente" %}</h2>
+    {% for work in pending %}
+    <section class="mb-3" aria-labelledby="pending-{{ work.name }}" data-pending-provider="{{ work.name }}">
+      <h3 id="pending-{{ work.name }}" class="h6">{{ work.label }} ({{ work.items|length }})</h3>
+      <ul class="list-group">
+        {% for item in work.items %}
+        <li class="list-group-item" data-pending-item="{{ item.id }}">
+          <div class="d-flex flex-wrap justify-content-between gap-2">
+            <span class="fw-semibold">{{ item.label }}</span>
+            {% url 'staff:member_retire' member.pk as wizard_url %}<a href="{{ item.url }}?next={{ wizard_url|urlencode }}" class="small">{% trans "Abrir en una página" %}</a>
+          </div>
+          <div class="mt-2" hx-get="{{ item.url }}" hx-trigger="revealed" hx-swap="innerHTML">
+            <span class="text-body-secondary small">{% trans "Cargando opciones…" %}</span>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+  {% else %}
+    {% trans "No hay trabajo pendiente. Puede continuar." as nothing_pending %}
+    {% include "components/message.html" with level="success" text=nothing_pending only %}
+  {% endif %}
+</div>
+{% if oob %}{% include "staff/_continue_button.html" %}{% endif %}

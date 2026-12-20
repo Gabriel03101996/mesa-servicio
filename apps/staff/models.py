@@ -152,6 +152,9 @@ class StaffMember(BaseModel):
     status = models.CharField(
         _("estado"), max_length=10, choices=StaffStatus.choices, default=StaffStatus.ACTIVE
     )
+    # PER-04: set only by ``services.retire_staff_member``, together with the status.
+    retired_on = models.DateField(_("fecha de retiro"), null=True, blank=True)
+    retirement_reason = models.TextField(_("motivo del retiro"), blank=True)
 
     history = HistoricalRecords()
 
@@ -176,6 +179,27 @@ class StaffMember(BaseModel):
             models.CheckConstraint(
                 condition=Q(status__in=StaffStatus.values),
                 name="staff_staffmember_status_valid",
+            ),
+            # PER-04: a retired record has a date and a reason; an active one has neither.
+            models.CheckConstraint(
+                condition=(
+                    Q(status=StaffStatus.ACTIVE, retired_on__isnull=True, retirement_reason="")
+                    | (
+                        Q(status=StaffStatus.RETIRED, retired_on__isnull=False)
+                        & ~Q(retirement_reason="")
+                    )
+                ),
+                name="staff_staffmember_retirement_consistent",
+                violation_error_message=_(
+                    "Un retiro necesita fecha y motivo; una ficha activa no los tiene."
+                ),
+            ),
+            models.CheckConstraint(
+                condition=Q(retired_on__isnull=True) | Q(retired_on__gte=F("hire_date")),
+                name="staff_staffmember_retired_after_hire",
+                violation_error_message=_(
+                    "La fecha de retiro no puede ser anterior a la fecha de ingreso."
+                ),
             ),
         ]
 

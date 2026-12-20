@@ -8,11 +8,18 @@
 </nav>
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
   <h1 class="sd-page-title mb-0">{{ member.full_name }}</h1>
+  <div class="d-flex flex-wrap gap-2">
+  {% if can_retire %}{# PER-04: retirement wizard (Administrador and Coordinador; only the Administrador confirms). #}
+    {% url 'staff:member_retire' member.pk as retire_url %}
+    {% trans "Retirar" as retire_label %}
+    {% include "components/button.html" with label=retire_label href=retire_url icon="person-dash" variant="secondary" only %}
+  {% endif %}
   {% if can_edit %}{# Spec 6.3: the main action of the record is Editar. #}
     {% url 'staff:member_edit' member.pk as edit_url %}
     {% trans "Editar" as edit_label %}
     {% include "components/button.html" with label=edit_label href=edit_url icon="pencil" only %}
   {% endif %}
+  </div>
 </div>
 
 <div class="sd-form-narrow">
@@ -37,6 +44,14 @@
       <dd class="col-sm-8">{{ member.work_phone|default:"—" }}</dd>
       <dt class="col-sm-4">{% trans "Fecha de ingreso" %}</dt>
       <dd class="col-sm-8">{{ member.hire_date|date:"d/m/Y" }}</dd>
+      {% if member.retired_on %}{# PER-04: the reason only for Administrador and Coordinador. #}
+      <dt class="col-sm-4">{% trans "Fecha de retiro" %}</dt>
+      <dd class="col-sm-8" data-retired-on>{{ member.retired_on|date:"d/m/Y" }}</dd>
+      {% if show_retirement_reason %}
+      <dt class="col-sm-4">{% trans "Motivo del retiro" %}</dt>
+      <dd class="col-sm-8" data-retirement-reason>{{ member.retirement_reason|linebreaksbr }}</dd>
+      {% endif %}
+      {% endif %}
       <dt class="col-sm-4">{% trans "Usuario vinculado" %}</dt>
       <dd class="col-sm-8">{% if member.user %}{{ member.user.full_name }} ({{ member.user.email }}){% else %}{% trans "Sin usuario vinculado" %}{% endif %}</dd>
     </dl>

@@ -1,4 +1,4 @@
-"""Staff write services (PER-01, PER-05, USR-03 + NOT-01; spec 7.3 rules 1-2).
+"""Staff write services (PER-01, PER-02, PER-04, PER-05, USR-03 + NOT-01; spec 7.3 rules 1-2).
 
 The identity document and the personal phone never reach audit details or logs: audit
 events carry field names only (spec 12.4, 12.5).
@@ -14,16 +14,20 @@ from typing import Any
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.http import HttpRequest
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.encoding import force_str
 from django.utils.translation import gettext_lazy as _
 
 from apps.accounts.models import User
+from apps.accounts.services import deactivate_user
 from apps.catalog.models import Service
 from apps.core.audit import record_event
+from apps.core.events import STAFF_RETIRED, publish
 from apps.core.exceptions import BusinessRuleViolation
 from apps.core.fields import blind_index, normalize_for_index
 from apps.core.models import AuditAction, NotificationEvent
+from apps.core.pending_work import PendingWork, collect_pending_work
 from apps.core.permissions import ensure_can
 from apps.core.services import notify
 from apps.staff.models import (
@@ -34,7 +38,13 @@ from apps.staff.models import (
     StaffStatus,
     SupportGroup,
 )
-from apps.staff.rules import CREATE_MEMBER, EDIT_MEMBER, MANAGE_ABSENCES, VIEW_SENSITIVE
+from apps.staff.rules import (
+    CREATE_MEMBER,
+    EDIT_MEMBER,
+    MANAGE_ABSENCES,
+    RETIRE_MEMBER,
+    VIEW_SENSITIVE,
+)
 from apps.staff.selectors import bogota_date
 
 DOCUMENT_MIN_LENGTH = 5
@@ -49,6 +59,7 @@ INVALID_LINKED_ROLE_MESSAGE = _(
     "Solo se puede vincular un usuario con rol Agente, Coordinador o Administrador."
 )
 LINKED_USER_TAKEN_MESSAGE = _("Ese usuario ya está vinculado a otra ficha.")
+RETIRED_GROUPS_MESSAGE = _("No se pueden cambiar los grupos de personal retirado.")
 
 # PER-05: the only fields revealed on demand; any other name is a programming error.
 SENSITIVE_FIELDS: tuple[str, ...] = ("document_number", "personal_phone")
@@ -185,6 +196,12 @@ def update_staff_member(
     """
     ensure_can(by, EDIT_MEMBER, member)
     locked = StaffMember.objects.select_for_update().get(pk=member.pk)
+    group_list = list(groups)
+    current_groups = set(locked.groups.values_list("pk", flat=True))
+    group_changed = {g.pk for g in group_list} != current_groups
+    if group_changed and locked.status == StaffStatus.RETIRED:
+        # PER-04: the memberships of a retired person are kept as they were on retirement.
+        raise BusinessRuleViolation(force_str(RETIRED_GROUPS_MESSAGE), code="retired_groups_locked")
     wanted: dict[str, Any] = {
         "full_name": full_name,
         "position": position,
@@ -216,8 +233,8 @@ def update_staff_member(
     locked.full_clean()
     locked.save()
 
-    group_list, skill_list = list(groups), list(skills)
-    if {g.pk for g in group_list} != set(locked.groups.values_list("pk", flat=True)):
+    skill_list = list(skills)
+    if group_changed:
         locked.groups.set(group_list)
         changed.append("groups")
     if {s.pk for s in skill_list} != set(locked.skills.values_list("pk", flat=True)):
@@ -367,6 +384,123 @@ def cancel_absence(absence: Absence, *, by: User) -> Absence:
     record_event(
         AuditAction.ABSENCE_CANCELLED, actor=by, obj=locked, detail=_absence_audit_detail(locked)
     )
+    return locked
+
+
+# --- Retirement (PER-04) --------------------------------------------------------------------
+
+RETIREMENT_REASON_MAX_LENGTH = 500
+ALREADY_RETIRED_MESSAGE = _("Esta ficha ya está retirada.")
+RETIREMENT_REASON_REQUIRED_MESSAGE = _("Indique el motivo del retiro.")
+RETIREMENT_REASON_TOO_LONG_MESSAGE = _("El motivo admite hasta %(max)d caracteres.")
+RETIREMENT_BEFORE_HIRE_MESSAGE = _(
+    "La fecha de retiro no puede ser anterior a la fecha de ingreso (%(hire_date)s)."
+)
+RETIREMENT_IN_FUTURE_MESSAGE = _("La fecha de retiro no puede ser posterior a hoy.")
+PENDING_WORK_MESSAGE = _(
+    "No se puede retirar a %(name)s: apareció trabajo pendiente sin reasignar (%(detail)s). "
+    "Reasígnelo y vuelva a confirmar."
+)
+# Reason given to the deactivation of the linked user (T31): the retirement reason itself
+# stays on the record and never reaches the audit log.
+DEACTIVATION_REASON = _("Retiro de personal")
+
+
+def validate_retirement(member: StaffMember, retired_on: dt.date, reason: str) -> str:
+    """PER-04: check a retirement without writing anything and return the clean reason.
+
+    The record must be active, the reason written (up to 500 characters) and the date
+    between the hire date and today (Bogotá), both inclusive. Used by step 1 of the wizard
+    and again by ``retire_staff_member``.
+    """
+    if member.status != StaffStatus.ACTIVE:
+        raise BusinessRuleViolation(force_str(ALREADY_RETIRED_MESSAGE), code="already_retired")
+    errors: dict[str, ValidationError] = {}
+    reason = reason.strip()
+    if not reason:
+        errors["reason"] = ValidationError(RETIREMENT_REASON_REQUIRED_MESSAGE, code="required")
+    elif len(reason) > RETIREMENT_REASON_MAX_LENGTH:
+        errors["reason"] = ValidationError(
+            RETIREMENT_REASON_TOO_LONG_MESSAGE,
+            code="max_length",
+            params={"max": RETIREMENT_REASON_MAX_LENGTH},
+        )
+    if retired_on < member.hire_date:
+        errors["retired_on"] = ValidationError(
+            RETIREMENT_BEFORE_HIRE_MESSAGE,
+            code="before_hire",
+            params={"hire_date": member.hire_date.strftime("%d/%m/%Y")},
+        )
+    elif retired_on > bogota_date():
+        errors["retired_on"] = ValidationError(RETIREMENT_IN_FUTURE_MESSAGE, code="in_future")
+    if errors:
+        raise ValidationError(errors)
+    return reason
+
+
+def _pending_summary(pending: list[PendingWork]) -> str:
+    return "; ".join(f"{force_str(work.label)}: {len(work.items)}" for work in pending)
+
+
+@transaction.atomic
+def retire_staff_member(
+    member: StaffMember,
+    *,
+    by: User,
+    retired_on: dt.date,
+    reason: str,
+    request: HttpRequest | None = None,
+) -> StaffMember:
+    """PER-04, step 3 of the wizard: retire ``member`` on behalf of the Administrador ``by``.
+
+    - The open work is collected again inside the transaction (``collect_pending_work``):
+      anything that appeared after step 2 blocks the retirement with a clear message.
+    - Status Retirado with date and reason (history keeps the change). Group memberships are
+      left as they were: the status already keeps the person out of assignment (PER-02),
+      notifications and the default directory; the audit event lists them.
+    - The linked user is deactivated with ``deactivate_user`` (T31, USR-03); a refusal there
+      (own account, last Administrador, superuser) rolls everything back. Its
+      ``user_deactivated`` event also releases any ticket assigned concurrently after the
+      check above, so no open ticket stays with a retired person.
+    - Audit event ``staff_retired`` (without the reason, which may be sensitive) and event
+      ``staff_retired`` for other apps.
+    """
+    ensure_can(by, RETIRE_MEMBER, member)
+    locked = StaffMember.objects.select_for_update().get(pk=member.pk)
+    clean_reason = validate_retirement(locked, retired_on, reason)
+    user = locked.user
+    pending = collect_pending_work(user) if user is not None else []
+    if pending:
+        raise BusinessRuleViolation(
+            force_str(PENDING_WORK_MESSAGE)
+            % {"name": locked.full_name, "detail": _pending_summary(pending)},
+            code="pending_work",
+            action_url=reverse("staff:member_retire", args=[locked.pk]),
+            action_label=force_str(_("Reasignar el trabajo pendiente")),
+        )
+
+    groups = [{"id": g.pk, "name": g.name} for g in locked.groups.order_by("name", "pk")]
+    locked.status = StaffStatus.RETIRED
+    locked.retired_on = retired_on
+    locked.retirement_reason = clean_reason
+    locked.updated_by = by
+    locked.save(
+        update_fields=["status", "retired_on", "retirement_reason", "updated_by", "updated_at"]
+    )
+    if user is not None and user.is_active:
+        deactivate_user(user, by, force_str(DEACTIVATION_REASON))
+    record_event(
+        AuditAction.STAFF_RETIRED,
+        actor=by,
+        obj=locked,
+        request=request,
+        detail={
+            "retired_on": retired_on.isoformat(),
+            "groups": groups,
+            "user_id": locked.user_id,
+        },
+    )
+    publish(STAFF_RETIRED, staff_member_id=locked.pk, user_id=locked.user_id, by_id=by.pk)
     return locked
 
 

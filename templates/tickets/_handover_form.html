@@ -1,0 +1,14 @@
+{% load i18n %}{# PER-04: handover of one open ticket from the retirement wizard (views.ticket_handover). #}
+<form method="post" action="{% url 'tickets:handover' ticket.number %}"{% if inline %} hx-post="{% url 'tickets:handover' ticket.number %}" hx-target="find [data-handover-error]" hx-swap="innerHTML"{% endif %} class="d-flex flex-wrap align-items-end gap-2" data-handover-form novalidate>
+  {% csrf_token %}
+  {{ form.version }}
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  <div class="flex-grow-1">
+    <label class="form-label small mb-1" for="{{ form.target.id_for_label }}">{{ form.target.label }}</label>
+    {{ form.target }}
+    {% for error in form.target.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+  </div>
+  {% trans "Aplicar" as apply_label %}
+  {% include "components/button.html" with label=apply_label icon="arrow-left-right" variant="secondary" only %}
+  <div class="w-100" data-handover-error aria-live="polite"></div>
+</form>

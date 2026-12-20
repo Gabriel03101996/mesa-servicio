@@ -18,6 +18,7 @@ from django.contrib.postgres.search import SearchQuery
 from django.db import models
 from django.db.models import Q, QuerySet
 from django.http import Http404
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
@@ -41,6 +42,7 @@ from apps.catalog.selectors import (
     get_sla_target,
 )
 from apps.core.business_time import WorkSchedule, business_minutes_between
+from apps.core.pending_work import PendingItem
 from apps.core.permissions import (
     Role,
     UserLike,
@@ -230,6 +232,31 @@ def is_assignable(
 ) -> bool:
     """TKT-03: ``user`` is active, a member of ``group`` and not absent on ``on_date``."""
     return assignable_agents(group, on_date).filter(pk=user.pk).exists()
+
+
+def handover_targets(ticket: Ticket) -> QuerySet[User]:
+    """PER-04: people the ticket may be handed over to from the retirement wizard: the
+    agents of its group available today (``assignable_agents``), except its current one."""
+    if ticket.group is None:
+        return User.objects.none()
+    agents = assignable_agents(ticket.group)
+    return agents if ticket.assignee_id is None else agents.exclude(pk=ticket.assignee_id)
+
+
+def pending_tickets_of(user: UserLike) -> list[PendingItem]:
+    """PER-04, provider "tickets" of ``apps.core.pending_work``: open tickets assigned to
+    ``user``, by number. Each links to the handover action that resolves it."""
+    tickets = Ticket.objects.filter(assignee_id=user.pk, status__in=OPEN_STATUSES).order_by(
+        "number"
+    )
+    return [
+        PendingItem(
+            id=ticket.pk,
+            label=f"{ticket.number} · {ticket.subject}",
+            url=reverse("tickets:handover", args=[ticket.number]),
+        )
+        for ticket in tickets.only("pk", "number", "subject")
+    ]
 
 
 def is_group_member(user: UserLike, group_id: int | None) -> bool:

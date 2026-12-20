@@ -14,6 +14,7 @@ from typing import Any
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import transaction
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.catalog.models import Service
@@ -77,9 +78,14 @@ class Command(BaseCommand):
                     personal_phone=f"3{secrets.randbelow(10**9):09d}",
                 )
                 if index % RETIRED_EVERY == RETIRED_EVERY - 1:
-                    # Dev data only: the retirement wizard (PER-04) does not exist yet.
+                    # Dev data only: seeded records have no open work nor linked user, so
+                    # the retirement wizard (PER-04) is not needed to retire them.
                     member.status = StaffStatus.RETIRED
-                    member.save(update_fields=["status"])
+                    member.retired_on = min(
+                        timezone.localdate(), member.hire_date + dt.timedelta(days=365)
+                    )
+                    member.retirement_reason = "Retiro de datos de desarrollo."
+                    member.save(update_fields=["status", "retired_on", "retirement_reason"])
         self.stdout.write(self.style.SUCCESS(f"{count} fichas de personal creadas."))
 
     def _author(self) -> User:

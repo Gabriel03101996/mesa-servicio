@@ -16,7 +16,9 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.cache import patch_vary_headers
 from django.utils.decorators import method_decorator
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 from django.views.generic import FormView, View
 
@@ -32,6 +34,7 @@ from .forms import (
     ClassificationForm,
     EscalateForm,
     ForcePriorityForm,
+    HandoverForm,
     MessageForm,
     RequesterTicketForm,
     SavedFilterForm,
@@ -86,6 +89,7 @@ from .services import (
     escalate_ticket,
     force_priority,
     record_attachment_download,
+    release_ticket,
     save_filter,
     take_ticket,
     update_classification,
@@ -607,6 +611,74 @@ def ticket_escalate(request: HttpRequest, number: str) -> HttpResponse:
         hidden_message=_("Ticket %(number)s escalado a %(group)s. Ya no está en tus grupos.")
         % names,
     )
+
+
+# PER-04: event that tells the retirement wizard to reload its pending list.
+PENDING_WORK_CHANGED = "pendingWorkChanged"
+
+
+def _safe_next(request: HttpRequest) -> str:
+    """The ``next`` parameter when it is a link of this site, else ""."""
+    url = request.POST.get("next") or request.GET.get("next") or ""
+    if url and url_has_allowed_host_and_scheme(
+        url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return url
+    return ""
+
+
+@login_required
+@never_cache
+@permission_required(ASSIGN_TICKET)
+def ticket_handover(request: HttpRequest, number: str) -> HttpResponse:
+    """PER-04: the action of an open ticket in the retirement wizard (``PendingItem.url``).
+
+    GET: the handover form (a fragment for htmx, a page otherwise). POST: to an available
+    agent of the ticket's group with ``assign_ticket`` (kind assign), or back to the group's
+    queue with ``release_ticket`` (kind release); both stay in the ticket's history. To htmx
+    it answers 204 with the event ``pendingWorkChanged``; otherwise it goes to ``next``.
+    Business errors: DomainErrorMiddleware (422 to htmx).
+    """
+    ticket = get_visible_ticket(request.user, number)
+    is_htmx = request.headers.get("HX-Request") == "true"
+    next_url = _safe_next(request)
+    if request.method == "POST":
+        form = HandoverForm(request.POST, ticket=ticket)
+        if form.is_valid():
+            data = form.cleaned_data
+            names = {"number": ticket.number, "group": ticket.group.name if ticket.group else ""}
+            if data["user"] is None:
+                release_ticket(
+                    ticket,
+                    by=request.user,  # type: ignore[arg-type]
+                    reason=_("Retiro de personal"),
+                    expected_version=data["version"],
+                    request=request,
+                )
+                message = _("Ticket %(number)s devuelto a la cola de %(group)s") % names
+            else:
+                assign_ticket(
+                    ticket,
+                    ticket.group,  # type: ignore[arg-type]
+                    data["user"],
+                    by=request.user,  # type: ignore[arg-type]
+                    expected_version=data["version"],
+                    request=request,
+                )
+                names["name"] = data["user"].full_name or data["user"].email
+                message = _("Ticket %(number)s reasignado a %(name)s") % names
+            if is_htmx:
+                response = HttpResponse(status=204)
+                response["HX-Trigger"] = PENDING_WORK_CHANGED
+                return response
+            messages.success(request, message)
+            return redirect(next_url or reverse("tickets:detail", args=[ticket.number]))
+    else:
+        form = HandoverForm(ticket=ticket)
+    # Inline (htmx, inside the wizard) the form posts with htmx; on its own page, normally.
+    context = {"ticket": ticket, "form": form, "next": next_url, "inline": is_htmx}
+    template = "tickets/_handover_form.html" if is_htmx else "tickets/handover.html"
+    return render(request, template, context)
 
 
 @login_required

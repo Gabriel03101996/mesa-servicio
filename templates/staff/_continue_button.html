@@ -1,0 +1,2 @@
+{% load i18n %}{# PER-04: "Continuar" of step 2; refreshed out of band with the pending list (enabled only without pending work). #}
+<button type="submit" id="retire-continue" name="accion" value="continuar" class="btn btn-primary d-inline-flex align-items-center gap-2"{% if pending %} disabled aria-describedby="pending-work-title"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}><i class="bi bi-arrow-right" aria-hidden="true"></i><span>{% trans "Continuar" %}</span></button>

@@ -14,6 +14,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.catalog.models import Category, Service
 from apps.core.fields import blind_index
+from apps.core.pending_work import PendingWork, collect_pending_work
 from apps.core.permissions import UserLike, can
 from apps.staff.models import (
     COORDINATOR_ROLES,
@@ -243,3 +244,14 @@ def with_open_ticket_count(members: QuerySet[StaffMember]) -> QuerySet[StaffMemb
     return members.annotate(
         open_tickets=Coalesce(Subquery(open_count, output_field=IntegerField()), 0)
     )
+
+
+# --- Retirement (PER-04) --------------------------------------------------------------------
+
+
+def pending_work_of(member: StaffMember) -> list[PendingWork]:
+    """PER-04: open work of the member's linked user, per provider (tickets, later tasks).
+    Work is assigned to users, so a record without a linked user has none."""
+    if member.user_id is None:
+        return []
+    return collect_pending_work(member.user)

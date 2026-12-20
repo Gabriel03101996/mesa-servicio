@@ -37,6 +37,7 @@ from apps.tickets.selectors import (
     assignable_agents,
     assignment_groups,
     escalation_groups,
+    handover_targets,
 )
 from apps.tickets.services import (
     FILTER_NAME_MAX_LENGTH,
@@ -450,6 +451,39 @@ class EscalateForm(AssignForm):
 
     def initial_group(self, ticket: Ticket, groups: QuerySet[SupportGroup]) -> SupportGroup | None:
         return None
+
+
+# PER-04: value of the handover choice that returns the ticket to its group's queue.
+HANDOVER_QUEUE = "cola"
+
+
+class HandoverForm(forms.Form):
+    """PER-04: hand a ticket of a person being retired over to an available agent of its
+    group, or back to the group's queue. ``cleaned_data["user"]`` is the agent or ``None``."""
+
+    target = forms.ChoiceField(label=_("Reasignar a"), widget=forms.Select(attrs=SELECT))
+    version = _version_field()
+
+    def __init__(self, *args: Any, ticket: Ticket, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.agents = {str(agent.pk): agent for agent in handover_targets(ticket)}
+        group = ticket.group.name if ticket.group is not None else ""
+        choices = [
+            (HANDOVER_QUEUE, _("Devolver a la cola del grupo «%(group)s»") % {"group": group}),
+            *((pk, str(agent.full_name or agent.email)) for pk, agent in self.agents.items()),
+        ]
+        cast(forms.ChoiceField, self.fields["target"]).choices = choices
+        self.fields["target"].widget.attrs["aria-label"] = _("Reasignar %(number)s a") % {
+            "number": ticket.number
+        }
+        if not self.is_bound:
+            self.initial.setdefault("version", ticket.version)
+
+    def clean(self) -> dict[str, Any]:
+        cleaned: dict[str, Any] = super().clean() or {}
+        target = cleaned.get("target")
+        cleaned["user"] = None if target in (None, HANDOVER_QUEUE) else self.agents[target]
+        return cleaned
 
 
 # --- Record actions (TKT-04, TKT-02, TKT-06) --------------------------------------------------

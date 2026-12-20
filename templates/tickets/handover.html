@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Reasignar" %} · {{ ticket.number }} · {{ block.super }}{% endblock %}
+{% block content %}
+{# PER-04: page version of the handover form, for links opened outside the wizard. #}
+<nav aria-label="{% trans 'Ruta de navegación' %}" class="mb-2">
+  <a href="{% if next %}{{ next }}{% else %}{% url 'tickets:detail' ticket.number %}{% endif %}"><i class="bi bi-arrow-left" aria-hidden="true"></i> {% trans "Volver" %}</a>
+</nav>
+<h1 class="sd-page-title mb-3">{% blocktrans with number=ticket.number %}Reasignar {{ number }}{% endblocktrans %}</h1>
+<div class="sd-form-narrow">
+  <p><a href="{% url 'tickets:detail' ticket.number %}">{{ ticket.number }} · {{ ticket.subject }}</a></p>
+  {% include "tickets/_handover_form.html" %}
+</div>
+{% endblock %}

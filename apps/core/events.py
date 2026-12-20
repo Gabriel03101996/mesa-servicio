@@ -15,6 +15,9 @@ type Subscriber = Callable[..., Any]
 
 # USR-03: data ``user_id`` (the deactivated user) and ``by_id`` (who deactivated them).
 USER_DEACTIVATED = "user_deactivated"
+# PER-04: data ``staff_member_id`` (the retired record), ``user_id`` (its linked user or
+# ``None``) and ``by_id`` (the Administrador who confirmed the retirement).
+STAFF_RETIRED = "staff_retired"
 
 _SUBSCRIBERS: dict[str, list[Subscriber]] = {}
 

@@ -202,7 +202,7 @@ def test_per03_table_columns_and_status_with_text_and_icon(client: Client) -> No
     member.skills.set([service])
     StaffMemberFactory.create(full_name="Rita Retirada", status=StaffStatus.RETIRED)
     logged(client, Role.AGENTE)
-    response = client.get(URL)
+    response = client.get(URL, {"status": "all"})  # PER-04: retired only on demand
     html = response.content.decode()
     assert rows(response.content) == [
         ["Pedro Ruiz", "Técnico", "Nivel 3", "Mesa N1", "Ofimática", "Activo", "0"],

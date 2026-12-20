@@ -21,6 +21,10 @@ urlpatterns: list[URLPattern] = [
     re_path(r"^(?P<number>[A-Z]{2,5}-\d{4}-\d+)/tomar/$", views.ticket_take, name="take"),
     re_path(r"^(?P<number>[A-Z]{2,5}-\d{4}-\d+)/asignar/$", views.ticket_assign, name="assign"),
     re_path(r"^(?P<number>[A-Z]{2,5}-\d{4}-\d+)/escalar/$", views.ticket_escalate, name="escalate"),
+    # PER-04: hand over an open ticket from the staff retirement wizard.
+    re_path(
+        r"^(?P<number>[A-Z]{2,5}-\d{4}-\d+)/traspaso/$", views.ticket_handover, name="handover"
+    ),
     # TKT-04, TKT-02, TKT-06: thread, classification, forced priority and state.
     re_path(r"^(?P<number>[A-Z]{2,5}-\d{4}-\d+)/mensajes/$", views.ticket_message, name="message"),
     re_path(
