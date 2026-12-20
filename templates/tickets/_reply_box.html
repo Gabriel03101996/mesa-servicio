@@ -28,6 +28,6 @@
       {{ message_form.time_spent }}
     </div>
     {% endif %}
-    <button type="submit" class="btn btn-primary">{% if message_form.staff %}{% trans "Guardar" %}{% else %}{% trans "Responder" %}{% endif %}</button>
+    <button type="submit" class="btn btn-primary">{% if conflict and open_form == "message" %}{% trans "Reintentar con la versión actual" %}{% elif message_form.staff %}{% trans "Guardar" %}{% else %}{% trans "Responder" %}{% endif %}</button>
   </div>
 </form>

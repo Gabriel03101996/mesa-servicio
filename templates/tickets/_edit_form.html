@@ -1,0 +1,63 @@
+{% load i18n %}{# TKT-12: the ticket's data, in place of its subject and description; services.update_ticket saves it (TKT-11: version). #}
+<form method="post" action="{% url 'tickets:edit' ticket.number %}" class="card mb-4" data-form="edit" novalidate>
+  <div class="card-body">
+    <h2 class="sd-block-title">{% trans "Editar datos del ticket" %}</h2>
+    {% csrf_token %}{{ edit_form.version }}
+    {% include "accounts/_field.html" with field=edit_form.subject %}
+    {% include "accounts/_field.html" with field=edit_form.description %}
+    {% include "accounts/_field.html" with field=edit_form.ticket_type %}
+
+    {# Requester: search an existing Contact (TKT-01 search); the entity follows it. #}
+    <fieldset class="mb-3" x-data="requesterPicker" data-label="{{ edit_form.requester_label }}">
+      <legend class="form-label fs-6">{% trans "Solicitante" %}</legend>
+      {{ edit_form.requester }}
+      <p class="mb-2" x-show="hasSelection" x-cloak>
+        <i class="bi bi-person-check" aria-hidden="true"></i>
+        <strong x-text="label"></strong>
+        <button type="button" class="btn btn-link btn-sm" @click="clear">{% trans "Cambiar" %}</button>
+      </p>
+      <div x-show="noSelection">
+        <label class="form-label" for="editar-buscar-solicitante">{% trans "Buscar por correo o nombre" %}</label>
+        <input id="editar-buscar-solicitante" class="form-control" type="search" name="q" autocomplete="off"
+               hx-get="{% url 'tickets:contact_search' %}" hx-trigger="input changed delay:300ms"
+               hx-target="#editar-resultados-solicitante" hx-swap="innerHTML">
+        <div id="editar-resultados-solicitante" class="mt-2" aria-live="polite"></div>
+      </div>
+      <div class="form-text">{% trans "La entidad del ticket es la del solicitante." %}</div>
+    </fieldset>
+
+    <div hx-get="{% url 'tickets:category_options' %}?target=edit_subcategory" hx-trigger="change from:#edit_service"
+         hx-include="#edit_service" hx-target="#edit_category" hx-swap="innerHTML">
+      {% include "accounts/_field.html" with field=edit_form.service %}
+    </div>
+    <div hx-get="{% url 'tickets:category_options' %}" hx-trigger="change from:#edit_category"
+         hx-include="#edit_category" hx-target="#edit_subcategory" hx-swap="innerHTML">
+      {% include "accounts/_field.html" with field=edit_form.category %}
+    </div>
+    {% include "accounts/_field.html" with field=edit_form.subcategory %}
+    <p class="form-text mt-n2">{% trans "Cambiar la categoría no cambia el grupo asignado." %}</p>
+
+    <div class="row">
+      <div class="col-sm-6">{% include "accounts/_field.html" with field=edit_form.impact %}</div>
+      <div class="col-sm-6">{% include "accounts/_field.html" with field=edit_form.urgency %}</div>
+    </div>
+    <div class="mb-3">
+      <span class="form-label d-block">{% trans "Prioridad" %}</span>
+      {% if ticket.priority_overridden %}
+      <p class="mb-0">{% include "components/priority_badge.html" with level=ticket.priority|slice:"1:" only %} <span class="small text-body-secondary">{% trans "La prioridad está forzada: no cambia con estos datos." %}</span></p>
+      {% else %}
+      <div id="editar-prioridad" aria-live="polite"
+           hx-get="{% url 'tickets:priority_preview' %}"
+           hx-trigger="load, change from:#edit_ticket_type, change from:#edit_impact, change from:#edit_urgency, change from:#edit_category, change from:#edit_subcategory, htmx:afterSettle from:#edit_category"
+           hx-include="#edit_ticket_type, #edit_impact, #edit_urgency, #edit_category, #edit_subcategory"></div>
+      <div class="form-text">{% trans "Si la prioridad cambia, los vencimientos del SLA se recalculan desde la creación del ticket." %}</div>
+      {% endif %}
+    </div>
+    {% include "accounts/_field.html" with field=edit_form.channel %}
+
+    <div class="d-flex flex-wrap gap-2">
+      <button type="submit" class="btn btn-primary" data-action="save-edit">{% if conflict and open_form == "edit" %}{% trans "Reintentar con la versión actual" %}{% else %}{% trans "Guardar cambios" %}{% endif %}</button>
+      <a class="btn btn-outline-secondary" href="{% url 'tickets:detail' ticket.number %}">{% trans "Cancelar" %}</a>
+    </div>
+  </div>
+</form>

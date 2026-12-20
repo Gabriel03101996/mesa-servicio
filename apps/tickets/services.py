@@ -27,7 +27,15 @@ from django_celery_beat.models import IntervalSchedule, PeriodicTask
 
 from apps.accounts.models import Contact, User
 from apps.accounts.services import create_contact, get_or_create_own_contact
-from apps.catalog.models import Category, ClosureCode, Impact, Priority, TicketType, Urgency
+from apps.catalog.models import (
+    Category,
+    ClosureCode,
+    Impact,
+    Priority,
+    Service,
+    TicketType,
+    Urgency,
+)
 from apps.catalog.selectors import (
     compute_sla_deadlines,
     compute_sla_warnings,
@@ -46,6 +54,7 @@ from apps.staff.models import SupportGroup
 from apps.staff.selectors import get_default_group
 from apps.tickets.attachments import ValidatedUpload, validate_uploads
 from apps.tickets.models import (
+    FINAL_STATUSES,
     OPEN_STATUSES,
     SCANNED_STATUSES,
     AssignmentKind,
@@ -81,6 +90,7 @@ from apps.tickets.rules import (
     ASSIGN_TICKET,
     CREATE_TICKET,
     EDIT_CLASSIFICATION,
+    EDIT_TICKET,
     ESCALATE_TICKET,
     FORCE_PRIORITY,
     REPLY_PUBLIC,
@@ -935,6 +945,26 @@ def force_priority(
     return locked
 
 
+def _apply_priority_rule(ticket: Ticket, by: User | None, now: dt.datetime) -> None:
+    """Recalculate the priority of a locked ticket after a change of impact, urgency, type
+    or category (TKT-02, TKT-12). The caller saves the ticket.
+
+    Unless the priority is forced, it follows the creation rule (``resolve_priority``,
+    spec 2.1 and 2.3); only if it changes are the deadlines and 75 % warnings recalculated
+    (``recompute_sla``, spec 10.3 rule 4) and a deadline already past marked as breached at
+    once (``_mark_breaches``, SLA-01).
+    """
+    if ticket.priority_overridden:
+        return
+    priority = resolve_priority(ticket.ticket_type, ticket.impact, ticket.urgency, ticket.category)
+    if priority == ticket.priority:
+        return
+    _field_event(ticket, EventField.PRIORITY, ticket.priority, priority, by, now)
+    ticket.priority = priority
+    recompute_sla(ticket)
+    _mark_breaches(ticket, now, by)  # spec 10.3 rule 4
+
+
 @transaction.atomic
 def update_classification(
     ticket: Ticket,
@@ -969,13 +999,7 @@ def update_classification(
     if locked.urgency != urgency:
         _field_event(locked, EventField.URGENCY, locked.urgency, urgency, by, now)
     locked.impact, locked.urgency = impact, urgency
-    if not locked.priority_overridden:
-        priority = resolve_priority(locked.ticket_type, impact, urgency, locked.category)
-        if priority != locked.priority:
-            _field_event(locked, EventField.PRIORITY, locked.priority, priority, by, now)
-            locked.priority = priority
-            recompute_sla(locked)
-            _mark_breaches(locked, now, by)  # spec 10.3 rule 4
+    _apply_priority_rule(locked, by, now)
     _touch(locked, by)
     record_event(
         AuditAction.TICKET_CLASSIFICATION_CHANGED,
@@ -989,6 +1013,222 @@ def update_classification(
         },
     )
     if became_p1(before["priority"], locked.priority):  # NOT-01, spec 10.4
+        notify_p1(locked, by)
+    return locked
+
+
+# --- Edition of the ticket's data (TKT-12) --------------------------------------------------
+
+# Keys ``update_ticket`` accepts. ``service`` only validates the category (spec 2.2): it is
+# not a field of the ticket. Number, entity, priority, state, group and agent never change
+# here (the entity follows the requester; the others have their own actions).
+EDITABLE_FIELDS: tuple[str, ...] = (
+    "ticket_type",
+    "subject",
+    "description",
+    "service",
+    "category",
+    "impact",
+    "urgency",
+    "channel",
+    "requester",
+)
+SUBJECT_MAX_LENGTH = 255
+# Fields whose change may move the priority (spec 2.1, 2.3).
+_PRIORITY_FIELDS = frozenset({"impact", "urgency", "ticket_type", "category"})
+# Ticket attribute and timeline field of each edited value, in the order of the events.
+_EDIT_EVENT_FIELDS: tuple[tuple[str, EventField], ...] = (
+    ("subject", EventField.SUBJECT),
+    ("description", EventField.DESCRIPTION),
+    ("ticket_type", EventField.TICKET_TYPE),
+    ("category", EventField.CATEGORY),
+    ("impact", EventField.IMPACT),
+    ("urgency", EventField.URGENCY),
+    ("channel", EventField.CHANNEL),
+    ("requester", EventField.REQUESTER),
+    ("entity", EventField.ENTITY),
+)
+# Foreign keys: the event and the audit keep their primary key.
+_EDIT_FK_FIELDS = frozenset({"ticket_type", "category", "requester", "entity"})
+
+
+def _clean_edit_values(changes: Mapping[str, Any]) -> dict[str, Any]:
+    """Check the keys and the format of the values of an edition (TKT-12)."""
+    unknown = sorted(set(changes) - set(EDITABLE_FIELDS))
+    if unknown:
+        raise BusinessRuleViolation(
+            _("Estos datos no se editan desde aquí: %(fields)s.") % {"fields": ", ".join(unknown)},
+            code="field_not_editable",
+        )
+    values = dict(changes)
+    if "subject" in values:
+        values["subject"] = str(values["subject"] or "").strip()
+        if not values["subject"]:
+            raise BusinessRuleViolation(_("Escriba el asunto."), code="subject_required")
+        if len(values["subject"]) > SUBJECT_MAX_LENGTH:
+            raise BusinessRuleViolation(
+                _("El asunto admite hasta %(max)d caracteres.") % {"max": SUBJECT_MAX_LENGTH},
+                code="subject_too_long",
+            )
+    if "description" in values:
+        values["description"] = str(values["description"] or "").strip()
+        if not values["description"]:
+            raise BusinessRuleViolation(_("Escriba la descripción."), code="description_required")
+    for name, choices in (("impact", Impact), ("urgency", Urgency), ("channel", Channel)):
+        if name in values and values[name] not in choices.values:
+            raise BusinessRuleViolation(
+                _("Seleccione un valor válido de %(field)s.")
+                % {"field": EventField(name).label.lower()},
+                code=f"{name}_invalid",
+            )
+    if "ticket_type" in values and values["ticket_type"] is None:
+        raise BusinessRuleViolation(_("Seleccione el tipo de ticket."), code="ticket_type_required")
+    if "requester" in values and values["requester"] is None:
+        raise BusinessRuleViolation(_("Seleccione el solicitante."), code="requester_required")
+    return values
+
+
+def _check_category_service(service: Service | None, category: Category | None) -> None:
+    """TKT-12, spec 2.2: the new category is active, of an active service and of the
+    chosen service (with its parent category active too)."""
+    if category is None:
+        return
+    if not category.is_active:
+        raise BusinessRuleViolation(
+            _("La categoría «%(category)s» está inactiva.") % {"category": category.name},
+            code="category_inactive",
+        )
+    if service is not None and category.service_id != service.pk:
+        raise BusinessRuleViolation(
+            _("La categoría «%(category)s» no pertenece al servicio «%(service)s».")
+            % {"category": category.name, "service": service.name},
+            code="category_other_service",
+        )
+    if not category.service.is_active:
+        raise BusinessRuleViolation(
+            _("El servicio «%(service)s» está inactivo.") % {"service": category.service.name},
+            code="service_inactive",
+        )
+    parent = category.parent
+    if parent is not None and not parent.is_active:
+        raise BusinessRuleViolation(
+            _("La categoría «%(category)s» está inactiva.") % {"category": parent.name},
+            code="category_inactive",
+        )
+
+
+def _edit_value(ticket: Ticket, name: str) -> object:
+    """Value of ``name`` as the event and the audit store it: a pk, a code or the text."""
+    return getattr(ticket, f"{name}_id") if name in _EDIT_FK_FIELDS else getattr(ticket, name)
+
+
+@transaction.atomic
+def update_ticket(
+    ticket: Ticket,
+    changes: Mapping[str, Any],
+    by: User,
+    expected_version: int,
+    *,
+    request: HttpRequest | None = None,
+) -> Ticket:
+    """TKT-12: edit subject, description, type, service and category, impact and urgency,
+    channel and requester of a ticket; the entity follows the requester.
+
+    ``changes`` holds only keys of ``EDITABLE_FIELDS``; a key with the current value is not a
+    change. ``expected_version`` is the version the user saw (TKT-11). Only the values that
+    change are validated: type, service and category active, the category of the service,
+    the requester active. Cerrado and Cancelado are not edited; in Resuelto the type does
+    not change (spec 2.1) and the category stays. Each changed field leaves a
+    ``TicketEvent`` with its previous and new value (the whole previous description) and the
+    edition one audit event. The number never changes and the category never moves the
+    group. Impact, urgency, type and category recalculate the priority unless it is forced
+    (``_apply_priority_rule``).
+
+    Raises ``PermissionDenied``, ``ConcurrencyConflict`` or ``BusinessRuleViolation``.
+    """
+    ensure_can(by, EDIT_TICKET)
+    values = _clean_edit_values(changes)
+    locked = lock_ticket(ticket, expected_version)
+    if locked.status in FINAL_STATUSES:
+        raise BusinessRuleViolation(
+            _("Un ticket %(status)s no se edita.")
+            % {"status": TicketStatus(locked.status).label.lower()},
+            code="ticket_final_not_editable",
+        )
+    ensure_can(by, EDIT_TICKET, locked)
+
+    service: Service | None = values.pop("service", None)
+    new: dict[str, Any] = {}
+    for name, value in values.items():
+        if name in _EDIT_FK_FIELDS:
+            changed = (value.pk if value is not None else None) != getattr(locked, f"{name}_id")
+        else:
+            changed = getattr(locked, name) != value
+        if changed:
+            new[name] = value
+    kept = locked.category if "category" not in new else None
+    if service is not None and kept is not None and kept.service_id != service.pk:
+        # The category stays, so the chosen service must be its own (spec 2.2).
+        raise BusinessRuleViolation(
+            _("La categoría «%(category)s» no pertenece al servicio «%(service)s».")
+            % {"category": kept.name, "service": service.name},
+            code="category_other_service",
+        )
+
+    if "ticket_type" in new:
+        if locked.status == TicketStatus.RESOLVED:
+            raise BusinessRuleViolation(
+                _("El tipo de un ticket resuelto no cambia: se reclasifica antes de resolver."),
+                code="resolved_type_locked",
+            )
+        _check_catalog(new["ticket_type"], None)
+    if "category" in new:
+        category: Category | None = new["category"]
+        if category is None and locked.status == TicketStatus.RESOLVED:
+            raise BusinessRuleViolation(
+                _("Un ticket resuelto debe conservar su categoría."), code="category_required"
+            )
+        if category is not None:
+            _check_category_service(service, category)
+    if "requester" in new:
+        requester: Contact = new["requester"]
+        if not requester.is_active:
+            raise BusinessRuleViolation(
+                _("El solicitante «%(name)s» está inactivo.") % {"name": requester.name},
+                code="requester_inactive",
+            )
+        if requester.entity_id != locked.entity_id:
+            new["entity"] = requester.entity
+    if not new:
+        raise BusinessRuleViolation(_("No hay cambios para guardar."), code="ticket_unchanged")
+
+    now = timezone.now()
+    before_priority = locked.priority
+    audit: dict[str, Any] = {}
+    for name, field in _EDIT_EVENT_FIELDS:
+        if name not in new:
+            continue
+        old_value = _edit_value(locked, name)
+        setattr(locked, name, new[name])
+        new_value = _edit_value(locked, name)
+        _field_event(locked, field, old_value, new_value, by, now)
+        # Spec 12.5, record_event: the description's text stays out of the audit log.
+        audit[name] = (
+            {"edited": True} if name == "description" else {"from": old_value, "to": new_value}
+        )
+    if _PRIORITY_FIELDS & new.keys():
+        _apply_priority_rule(locked, by, now)
+    if locked.priority != before_priority:
+        audit["priority"] = {"from": before_priority, "to": locked.priority}
+    _touch(locked, by)
+    record_event(
+        AuditAction.TICKET_UPDATED,
+        actor=by,
+        obj=locked,
+        request=request,
+        detail={"number": locked.number, "changes": audit},
+    )
+    if became_p1(before_priority, locked.priority):  # NOT-01, spec 10.4
         notify_p1(locked, by)
     return locked
 

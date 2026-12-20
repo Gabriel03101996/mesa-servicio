@@ -90,6 +90,7 @@ class AuditAction(models.TextChoices):
         "ticket_classification_changed",
         _("Cambio de impacto o urgencia de ticket"),
     )
+    TICKET_UPDATED = "ticket_updated", _("Edición de datos de ticket")  # TKT-12
 
 
 def _append_only() -> NoReturn:

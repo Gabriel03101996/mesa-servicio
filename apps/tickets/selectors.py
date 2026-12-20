@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from django.contrib.postgres.search import SearchQuery
 from django.db import models
@@ -24,7 +24,7 @@ from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
-from apps.accounts.models import User
+from apps.accounts.models import Contact, User
 from apps.catalog.models import (
     Category,
     ClosureCode,
@@ -41,6 +41,7 @@ from apps.catalog.selectors import (
     get_schedule,
     get_sla_target,
 )
+from apps.contracts.models import Entity
 from apps.core.business_time import WorkSchedule, business_minutes_between
 from apps.core.pending_work import PendingItem
 from apps.core.permissions import (
@@ -59,6 +60,7 @@ from apps.tickets.models import (
     RUNNING_STATUSES,
     Attachment,
     AttachmentScanStatus,
+    Channel,
     EventField,
     MessageKind,
     SavedFilter,
@@ -66,6 +68,7 @@ from apps.tickets.models import (
     Ticket,
     TicketAssignment,
     TicketEvent,
+    TicketMessage,
     TicketStatus,
     TicketStatusChange,
 )
@@ -155,27 +158,62 @@ _CHOICE_FIELDS: dict[str, type[models.TextChoices]] = {
     EventField.IMPACT: Impact,
     EventField.URGENCY: Urgency,
     EventField.PRIORITY: Priority,
+    EventField.CHANNEL: Channel,
+    "status": TicketStatus,
 }
 
 
-def _event_labels(events: list[TicketEvent]) -> dict[tuple[str, str], str]:
-    """Readable values of field events: choice labels, and category and closure code names
-    in one query each."""
-    labels: dict[tuple[str, str], str] = {}
-    related: dict[str, set[str]] = {EventField.CATEGORY: set(), EventField.CLOSURE_CODE: set()}
-    for event in events:
-        for value in (event.old_value, event.new_value):
-            if event.field in _CHOICE_FIELDS:
-                choices = _CHOICE_FIELDS[event.field]
-                label = str(choices(value).label) if value in choices.values else value
-                labels[(event.field, value)] = label
-            elif value.isdigit():
-                related[event.field].add(value)
-    for category in Category.objects.filter(pk__in=related[EventField.CATEGORY]):
-        labels[(EventField.CATEGORY, str(category.pk))] = str(category)
-    for code in ClosureCode.objects.filter(pk__in=related[EventField.CLOSURE_CODE]):
-        labels[(EventField.CLOSURE_CODE, str(code.pk))] = code.name
+def _category_labels(pks: set[str]) -> dict[str, str]:
+    categories = Category.objects.filter(pk__in=pks).select_related("service", "parent")
+    return {str(category.pk): str(category) for category in categories}
+
+
+def _labels_of(
+    model: type[models.Model], label: Callable[[Any], str]
+) -> Callable[[set[str]], dict[str, str]]:
+    def labels(pks: set[str]) -> dict[str, str]:
+        return {str(obj.pk): label(obj) for obj in model._default_manager.filter(pk__in=pks)}
+
     return labels
+
+
+# Fields whose values are primary keys: one query each for their readable names.
+_RELATED_LABELS: dict[str, Callable[[set[str]], dict[str, str]]] = {
+    EventField.CATEGORY: _category_labels,
+    EventField.CLOSURE_CODE: _labels_of(ClosureCode, lambda code: code.name),
+    EventField.TICKET_TYPE: _labels_of(TicketType, lambda ticket_type: ticket_type.name),
+    EventField.REQUESTER: _labels_of(Contact, lambda contact: f"{contact.name} <{contact.email}>"),
+    EventField.ENTITY: _labels_of(Entity, lambda entity: entity.name),
+    "group": _labels_of(SupportGroup, lambda group: group.name),
+    "assignee": _labels_of(User, lambda user: user.full_name or user.email),
+}
+
+
+def _value_labels(pairs: Iterable[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    """Readable values of ``(field, value)`` pairs (TKT-04, TKT-11, TKT-12): choice labels,
+    names of the related rows in one query per field, and text as it is."""
+    labels: dict[tuple[str, str], str] = {}
+    related: dict[str, set[str]] = {}
+    for field, value in pairs:
+        if field in _CHOICE_FIELDS:
+            choices = _CHOICE_FIELDS[field]
+            labels[(field, value)] = str(choices(value).label) if value in choices.values else value
+        elif field in _RELATED_LABELS:
+            if value.isdigit():
+                related.setdefault(field, set()).add(value)
+        else:
+            labels[(field, value)] = value
+    for field, pks in related.items():
+        for pk, label in _RELATED_LABELS[field](pks).items():
+            labels[(field, pk)] = label
+    return labels
+
+
+def _event_labels(events: list[TicketEvent]) -> dict[tuple[str, str], str]:
+    """Readable values of field events."""
+    return _value_labels(
+        (event.field, value) for event in events for value in (event.old_value, event.new_value)
+    )
 
 
 def ticket_timeline(user: UserLike, ticket: Ticket) -> list[TimelineItem]:
@@ -209,6 +247,102 @@ def ticket_timeline(user: UserLike, ticket: Ticket) -> list[TimelineItem]:
     items += [TimelineItem("assignment", a.at, a) for a in assignments]
     items.sort(key=lambda item: (item.at, _SOURCE_ORDER[item.kind], item.obj.pk))
     return items
+
+
+# --- Conflicts of concurrent edition (TKT-11) ---------------------------------------------
+
+# Ticket fields compared between the version the user saw and the current one.
+CONFLICT_FIELDS: tuple[str, ...] = (
+    "status",
+    "subject",
+    "description",
+    "ticket_type",
+    "category",
+    "impact",
+    "urgency",
+    "priority",
+    "channel",
+    "requester",
+    "entity",
+    "group",
+    "assignee",
+)
+# Without the internal view (Solicitante, Consulta) only the state is shown (spec 3).
+PUBLIC_CONFLICT_FIELDS: tuple[str, ...] = ("status",)
+
+
+def _field_label(field: str) -> str:
+    extra = {"status": _("Estado"), "group": _("Grupo"), "assignee": _("Agente")}
+    return extra[field] if field in extra else str(EventField(field).label)
+
+
+@dataclass(frozen=True)
+class FieldChange:
+    """One field that someone else changed after the version the user saw."""
+
+    field: str
+    label: str
+    old: str
+    new: str
+
+
+@dataclass(frozen=True)
+class ConflictSummary:
+    """What changed in a ticket since a version (TKT-11): fields and new messages."""
+
+    fields: list[FieldChange]
+    messages: list[TicketMessage]
+    current_version: int
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.fields and not self.messages
+
+
+def ticket_at_version(ticket: Ticket, version: int) -> Ticket | None:
+    """TKT-11: ``ticket`` as it was in ``version`` (its first snapshot in the history), or
+    ``None`` if the history does not have it."""
+    seen = ticket.history.filter(version=version).order_by("history_date", "history_id").first()
+    return seen.instance if seen is not None else None
+
+
+def changes_since(user: UserLike, ticket: Ticket, version: int) -> ConflictSummary:
+    """TKT-11: what changed in ``ticket`` after ``version``, as ``user`` may see it.
+
+    Compares the snapshot of ``version`` in the history (django-simple-history; the first
+    one, since saves that do not change the version, such as SLA marks, repeat it) with the
+    current one, and adds the messages written after it. Without the internal view, only the
+    state and the public replies. Without a snapshot of ``version``, an empty summary.
+    """
+    history = ticket.history.order_by("history_date", "history_id")
+    seen = history.filter(version=version).first()
+    current = history.last()
+    if seen is None or current is None:
+        return ConflictSummary([], [], ticket.version)
+    staff = can(user, VIEW_INTERNAL_ACTION, ticket)
+    included = CONFLICT_FIELDS if staff else PUBLIC_CONFLICT_FIELDS
+    delta = current.diff_against(seen, included_fields=included)
+
+    def text(value: object) -> str:
+        return "" if value is None else str(value)
+
+    changes = sorted(delta.changes, key=lambda change: included.index(change.field))
+    labels = _value_labels(
+        (change.field, text(value)) for change in changes for value in (change.old, change.new)
+    )
+    fields = [
+        FieldChange(
+            change.field,
+            _field_label(change.field),
+            labels.get((change.field, text(change.old)), text(change.old)) or "—",
+            labels.get((change.field, text(change.new)), text(change.new)) or "—",
+        )
+        for change in changes
+    ]
+    messages = ticket.messages.filter(created_at__gt=seen.history_date).select_related("author")
+    if not staff:
+        messages = messages.filter(kind=MessageKind.PUBLIC)
+    return ConflictSummary(fields, list(messages.order_by("created_at", "id")), current.version)
 
 
 # --- Assignment (TKT-03, PER-02) ------------------------------------------------------------

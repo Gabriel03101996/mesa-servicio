@@ -50,7 +50,7 @@
         <textarea name="reason" id="id_{{ target }}_reason" class="form-control" rows="3" required>{% if status_form.initial.to_status == target %}{{ status_form.initial.reason|default:"" }}{% endif %}</textarea>
       </div>
       {% endif %}
-      <button type="submit" class="btn btn-primary"{% if target == "resolved" and not status_form.has_resolution_categories %} disabled aria-disabled="true"{% endif %}>{% if target == "on_hold" %}{% trans "Confirmar espera" %}{% elif target == "resolved" %}{% trans "Confirmar solución" %}{% else %}{% trans "Confirmar cancelación" %}{% endif %}</button>
+      <button type="submit" class="btn btn-primary"{% if target == "resolved" and not status_form.has_resolution_categories %} disabled aria-disabled="true"{% endif %}>{% if conflict and open_form == "status" and status_form.initial.to_status == target %}{% trans "Reintentar con la versión actual" %}{% elif target == "on_hold" %}{% trans "Confirmar espera" %}{% elif target == "resolved" %}{% trans "Confirmar solución" %}{% else %}{% trans "Confirmar cancelación" %}{% endif %}</button>
     </form>
     {% endif %}{% endfor %}
   </div>

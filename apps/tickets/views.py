@@ -10,7 +10,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.forms import Form
-from django.http import FileResponse, Http404, HttpRequest, HttpResponse
+from django.http import FileResponse, Http404, HttpRequest, HttpResponse, HttpResponseBase
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -24,14 +24,13 @@ from django.views.generic import FormView, View
 
 from apps.accounts.selectors import search_contacts
 from apps.catalog.models import Category, ClosureUsage, TicketType
-from apps.core.exceptions import BusinessRuleViolation, DomainError
+from apps.core.exceptions import BusinessRuleViolation, ConcurrencyConflict, DomainError
 from apps.core.mixins import DomainErrorFormMixin
 from apps.core.permissions import PermissionRequiredMixin, can, ensure_can, permission_required
 from apps.staff.models import SupportGroup
 
 from .forms import (
     AssignForm,
-    ClassificationForm,
     EscalateForm,
     ForcePriorityForm,
     HandoverForm,
@@ -41,10 +40,12 @@ from .forms import (
     StatusChangeForm,
     TakeForm,
     TicketCreateForm,
+    TicketEditForm,
     TicketFilterForm,
     active_categories,
     active_subcategories,
     closure_codes,
+    rebase_edit_draft,
 )
 from .models import AttachmentScanStatus, MessageKind, Ticket
 from .rules import (
@@ -53,7 +54,7 @@ from .rules import (
     CREATE_FOR_OTHERS,
     CREATE_TICKET,
     DOWNLOAD_ATTACHMENT,
-    EDIT_CLASSIFICATION,
+    EDIT_TICKET,
     ESCALATE_TICKET,
     FORCE_PRIORITY,
     REPLY_PUBLIC,
@@ -67,12 +68,14 @@ from .selectors import (
     assignable_agents,
     assignment_groups,
     available_views,
+    changes_since,
     get_ticket_attachment,
     get_visible_ticket,
     list_tickets,
     resolve_priority,
     saved_filters_for,
     sla_indicator,
+    ticket_at_version,
     ticket_rows,
     ticket_timeline,
 )
@@ -92,7 +95,7 @@ from .services import (
     release_ticket,
     save_filter,
     take_ticket,
-    update_classification,
+    update_ticket,
 )
 from .workflow import allowed_manual_transitions
 
@@ -177,8 +180,17 @@ def category_options(request: HttpRequest) -> HttpResponse:
         options = active_subcategories(request.GET.get("category"))
         return render(request, "tickets/_category_options.html", {"options": options})
     options = active_categories(request.GET.get("service"))
-    context = {"options": options, "clear_subcategories": True}
+    # The edition form (TKT-12) has its own ids: empty its subcategory, not the creation's.
+    target = request.GET.get("target", "")
+    context = {
+        "options": options,
+        "clear_subcategories": True,
+        "subcategory_id": target if target in SUBCATEGORY_TARGETS else "id_subcategory",
+    }
     return render(request, "tickets/_category_options.html", context)
+
+
+SUBCATEGORY_TARGETS = frozenset({"id_subcategory", "edit_subcategory"})
 
 
 def _picked(model: type[Any], value: str | None) -> Any:
@@ -214,13 +226,25 @@ def ticket_detail(request: HttpRequest, number: str) -> HttpResponse:
     box and actions; 404 when the user may not see it. Consulta only reads.
 
     A form that failed (invalid data, business rule or version conflict, TKT-11) comes back
-    with what the user wrote, kept in the session by ``_RecordActionView``.
+    with what the user wrote, kept in the session by ``_RecordActionView``, on the current
+    version; after a conflict, ``conflict`` lists what changed since the user's version.
     """
     ticket = get_visible_ticket(request.user, number)
     user: Any = request.user
     draft = request.session.pop(_draft_key(ticket.number), None) or {}
     drafted = draft.get("data", {}) if isinstance(draft.get("data"), dict) else {}
     open_form = draft.get("form", "")
+    can_edit = can(user, EDIT_TICKET, ticket)
+    if not open_form and can_edit and request.GET.get("editar"):
+        open_form = "edit"  # TKT-12: the "Editar" button without JavaScript
+    # TKT-11: the version the user had saved over; what changed since then is listed.
+    conflict_version = draft.get("conflict_version")
+    conflict = None
+    if isinstance(conflict_version, int):
+        conflict = changes_since(user, ticket, conflict_version)
+        seen = ticket_at_version(ticket, conflict_version) if open_form == "edit" else None
+        if seen is not None:
+            drafted = rebase_edit_draft(drafted, seen)
 
     def initial(form_key: str, **defaults: Any) -> dict[str, Any]:
         values = dict(defaults, version=ticket.version)
@@ -233,7 +257,6 @@ def ticket_detail(request: HttpRequest, number: str) -> HttpResponse:
     can_note = can(user, ADD_INTERNAL_NOTE, ticket)
     can_reply = can(user, REPLY_PUBLIC, ticket)
     transitions = allowed_manual_transitions(user, ticket)
-    can_classify = can(user, EDIT_CLASSIFICATION, ticket)
     can_force = can(user, FORCE_PRIORITY, ticket)
     default_kind = MessageKind.INTERNAL if can_note else MessageKind.PUBLIC
     context = {
@@ -242,13 +265,26 @@ def ticket_detail(request: HttpRequest, number: str) -> HttpResponse:
         "resolution_sla": sla_indicator(ticket, "resolution"),
         "timeline": ticket_timeline(user, ticket),
         "open_form": open_form,
+        "conflict": conflict,
+        "can_edit": can_edit,
+        "edit_form": (
+            TicketEditForm(ticket=ticket, initial=initial("edit"))
+            if can_edit and open_form == "edit"
+            else None
+        ),
         "can_take": can(user, TAKE_TICKET, ticket),
         "can_create": can(user, CREATE_TICKET),  # SLA-01: link of the closed-ticket notice
         "can_assign": can_assign,
         "can_escalate": can_escalate,
         "take_form": TakeForm(initial={"version": ticket.version}),
-        "assign_form": AssignForm(ticket=ticket, by=user) if can_assign else None,
-        "escalate_form": EscalateForm(ticket=ticket, by=user) if can_escalate else None,
+        "assign_form": (
+            AssignForm(ticket=ticket, by=user, initial=initial("assign")) if can_assign else None
+        ),
+        "escalate_form": (
+            EscalateForm(ticket=ticket, by=user, initial=initial("escalate"))
+            if can_escalate
+            else None
+        ),
         "message_form": (
             MessageForm(staff=can_note, initial=initial("message", kind=default_kind))
             if can_reply or can_note
@@ -262,13 +298,6 @@ def ticket_detail(request: HttpRequest, number: str) -> HttpResponse:
             if transitions
             else None
         ),
-        "classification_form": (
-            ClassificationForm(
-                initial=initial("classification", impact=ticket.impact, urgency=ticket.urgency)
-            )
-            if can_classify
-            else None
-        ),
         "force_form": (
             ForcePriorityForm(initial=initial("priority", priority=ticket.priority))
             if can_force
@@ -278,7 +307,7 @@ def ticket_detail(request: HttpRequest, number: str) -> HttpResponse:
     return render(request, "tickets/ticket_detail.html", context)
 
 
-# --- Thread, classification, priority and state from the record (TKT-04, TKT-02, TKT-06) ---
+# --- Thread, data, priority and state from the record (TKT-04, TKT-12, TKT-02, TKT-06) ---
 
 
 @method_decorator(login_required, name="dispatch")
@@ -294,21 +323,36 @@ class _RecordActionView(View):
     form_key = ""
     draft_fields: tuple[str, ...] = ()
 
+    def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        # A new submission replaces any draft left by an earlier failed one (TKT-11).
+        if request.method == "POST" and hasattr(request, "session"):
+            request.session.pop(_draft_key(kwargs.get("number", "")), None)
+        return super().dispatch(request, *args, **kwargs)
+
     def ticket(self) -> Ticket:
         return get_visible_ticket(self.request.user, self.kwargs["number"])
 
-    def keep_draft(self, ticket_number: str) -> None:
+    def keep_draft(self, ticket_number: str, conflict_version: int | None = None) -> None:
         data = {name: self.request.POST.get(name, "") for name in self.draft_fields}
-        self.request.session[_draft_key(ticket_number)] = {"form": self.form_key, "data": data}
+        draft: dict[str, Any] = {"form": self.form_key, "data": data}
+        if conflict_version is not None:
+            draft["conflict_version"] = conflict_version
+        self.request.session[_draft_key(ticket_number)] = draft
 
     def invalid(self, form: Form, ticket: Ticket) -> HttpResponse:
         self.keep_draft(ticket.number)
         return _invalid_form(self.request, form, ticket.number)
 
     def handle_domain_error(self, request: HttpRequest, exc: DomainError) -> HttpResponse:
+        """TKT-11: on a version conflict the record lists what changed since the version
+        the user had (its panel carries the message); any other error is a message."""
         number = self.kwargs["number"]
-        self.keep_draft(number)
-        messages.error(request, exc.user_message)
+        posted = request.POST.get("version", "")
+        if isinstance(exc, ConcurrencyConflict) and posted.isdigit():
+            self.keep_draft(number, int(posted))
+        else:
+            self.keep_draft(number)
+            messages.error(request, exc.user_message)
         return redirect("tickets:detail", number=number)
 
 
@@ -318,8 +362,8 @@ class TicketMessageView(_RecordActionView):
     form_key = "message"
     draft_fields = ("kind", "body", "time_spent")
 
-    def keep_draft(self, ticket_number: str) -> None:
-        super().keep_draft(ticket_number)
+    def keep_draft(self, ticket_number: str, conflict_version: int | None = None) -> None:
+        super().keep_draft(ticket_number, conflict_version)
         if self.request.FILES:  # a browser cannot get the chosen files back
             messages.warning(
                 self.request,
@@ -410,31 +454,50 @@ def attachment_download(request: HttpRequest, number: str, pk: int) -> FileRespo
     return response
 
 
-class TicketClassificationView(_RecordActionView):
-    """TKT-02: impact and urgency; the priority follows unless it is forced."""
+class TicketEditView(_RecordActionView):
+    """TKT-12: the ticket's data. GET (htmx) gives the form that replaces the subject and
+    description of the record; without htmx, the record with the form open. POST saves it
+    with ``update_ticket`` on the version the user saw (TKT-11)."""
 
-    form_key = "classification"
-    draft_fields = ("impact", "urgency")
+    http_method_names = ["get", "post"]  # noqa: RUF012 (declared by View)
+    form_key = "edit"
+    draft_fields = (
+        "ticket_type",
+        "subject",
+        "description",
+        "requester",
+        "service",
+        "category",
+        "subcategory",
+        "impact",
+        "urgency",
+        "channel",
+    )
+
+    def get(self, request: HttpRequest, number: str) -> HttpResponse:
+        ticket = self.ticket()
+        ensure_can(request.user, EDIT_TICKET, ticket)
+        if request.headers.get("HX-Request") != "true":
+            return redirect(f"{reverse('tickets:detail', args=[ticket.number])}?editar=1")
+        context = {"ticket": ticket, "edit_form": TicketEditForm(ticket=ticket)}
+        return render(request, "tickets/_edit_form.html", context)
 
     def post(self, request: HttpRequest, number: str) -> HttpResponse:
+        # The rule on the ticket is checked by the service after the version: whoever saved
+        # over a ticket closed meanwhile gets the conflict and keeps the text (TKT-11).
+        ensure_can(request.user, EDIT_TICKET)
         ticket = self.ticket()
-        form = ClassificationForm(request.POST)
+        form = TicketEditForm(request.POST, ticket=ticket)
         if not form.is_valid():
             return self.invalid(form, ticket)
-        data = form.cleaned_data
-        updated = update_classification(
+        update_ticket(
             ticket,
-            data["impact"],
-            data["urgency"],
+            form.changes(),
             request.user,  # type: ignore[arg-type]
-            expected_version=data["version"],
+            form.cleaned_data["version"],
             request=request,
         )
-        messages.success(
-            request,
-            _("Clasificación guardada. Prioridad: %(priority)s")
-            % {"priority": updated.get_priority_display()},
-        )
+        messages.success(request, _("Datos del ticket guardados"))
         return redirect("tickets:detail", number=ticket.number)
 
 
@@ -496,7 +559,7 @@ class TicketStatusView(_RecordActionView):
 
 
 ticket_message = TicketMessageView.as_view()
-ticket_classification = TicketClassificationView.as_view()
+ticket_edit = TicketEditView.as_view()
 ticket_force_priority = TicketForcePriorityView.as_view()
 ticket_status = TicketStatusView.as_view()
 
@@ -556,61 +619,72 @@ def ticket_take(request: HttpRequest, number: str) -> HttpResponse:
     return redirect("tickets:detail", number=taken.number)
 
 
-@login_required
-@require_POST
-@permission_required(ASSIGN_TICKET)
-def ticket_assign(request: HttpRequest, number: str) -> HttpResponse:
-    """TKT-03: assign to a group and, optionally, to an agent available today."""
-    ticket = get_visible_ticket(request.user, number)
-    form = AssignForm(request.POST, ticket=ticket, by=request.user)  # type: ignore[arg-type]
-    if not form.is_valid():
-        return _invalid_form(request, form, ticket.number)
-    data = form.cleaned_data
-    assigned = assign_ticket(
-        ticket,
-        data["group"],
-        data["user"],
-        by=request.user,  # type: ignore[arg-type]
-        expected_version=data["version"],
-        request=request,
-    )
-    names = {"number": assigned.number, "group": data["group"].name}
-    return _after_action(
-        request,
-        assigned,
-        visible_message=_("Ticket %(number)s asignado") % names,
-        hidden_message=_("Ticket %(number)s asignado a %(group)s. Ya no está en tus grupos.")
-        % names,
-    )
+class TicketAssignView(_RecordActionView):
+    """TKT-03: assign to a group and, optionally, to an agent available today. On an error
+    the choice is kept (TKT-11)."""
+
+    form_key = "assign"
+    draft_fields = ("group", "user")
+
+    def post(self, request: HttpRequest, number: str) -> HttpResponse:
+        ensure_can(request.user, ASSIGN_TICKET)
+        ticket = self.ticket()
+        form = AssignForm(request.POST, ticket=ticket, by=request.user)  # type: ignore[arg-type]
+        if not form.is_valid():
+            return self.invalid(form, ticket)
+        data = form.cleaned_data
+        assigned = assign_ticket(
+            ticket,
+            data["group"],
+            data["user"],
+            by=request.user,  # type: ignore[arg-type]
+            expected_version=data["version"],
+            request=request,
+        )
+        names = {"number": assigned.number, "group": data["group"].name}
+        return _after_action(
+            request,
+            assigned,
+            visible_message=_("Ticket %(number)s asignado") % names,
+            hidden_message=_("Ticket %(number)s asignado a %(group)s. Ya no está en tus grupos.")
+            % names,
+        )
 
 
-@login_required
-@require_POST
-@permission_required(ESCALATE_TICKET)
-def ticket_escalate(request: HttpRequest, number: str) -> HttpResponse:
-    """TKT-03, spec 6.4: escalate to another group with a reason."""
-    ticket = get_visible_ticket(request.user, number)
-    form = EscalateForm(request.POST, ticket=ticket, by=request.user)  # type: ignore[arg-type]
-    if not form.is_valid():
-        return _invalid_form(request, form, ticket.number)
-    data = form.cleaned_data
-    escalated = escalate_ticket(
-        ticket,
-        data["to_group"],
-        data["reason"],
-        data["user"],
-        by=request.user,  # type: ignore[arg-type]
-        expected_version=data["version"],
-        request=request,
-    )
-    names = {"number": escalated.number, "group": data["to_group"].name}
-    return _after_action(
-        request,
-        escalated,
-        visible_message=_("Ticket %(number)s escalado") % names,
-        hidden_message=_("Ticket %(number)s escalado a %(group)s. Ya no está en tus grupos.")
-        % names,
-    )
+class TicketEscalateView(_RecordActionView):
+    """TKT-03, spec 6.4: escalate to another group with a reason, kept on an error (TKT-11)."""
+
+    form_key = "escalate"
+    draft_fields = ("to_group", "user", "reason")
+
+    def post(self, request: HttpRequest, number: str) -> HttpResponse:
+        ensure_can(request.user, ESCALATE_TICKET)
+        ticket = self.ticket()
+        form = EscalateForm(request.POST, ticket=ticket, by=request.user)  # type: ignore[arg-type]
+        if not form.is_valid():
+            return self.invalid(form, ticket)
+        data = form.cleaned_data
+        escalated = escalate_ticket(
+            ticket,
+            data["to_group"],
+            data["reason"],
+            data["user"],
+            by=request.user,  # type: ignore[arg-type]
+            expected_version=data["version"],
+            request=request,
+        )
+        names = {"number": escalated.number, "group": data["to_group"].name}
+        return _after_action(
+            request,
+            escalated,
+            visible_message=_("Ticket %(number)s escalado") % names,
+            hidden_message=_("Ticket %(number)s escalado a %(group)s. Ya no está en tus grupos.")
+            % names,
+        )
+
+
+ticket_assign = TicketAssignView.as_view()
+ticket_escalate = TicketEscalateView.as_view()
 
 
 # PER-04: event that tells the retirement wizard to reload its pending list.

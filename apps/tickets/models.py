@@ -620,6 +620,13 @@ class EventField(models.TextChoices):
     PRIORITY = "priority", _("Prioridad")
     CATEGORY = "category", _("Categoría")
     CLOSURE_CODE = "closure_code", _("Código de cierre")
+    # TKT-12: data edited from the record.
+    SUBJECT = "subject", _("Asunto")
+    DESCRIPTION = "description", _("Descripción")
+    TICKET_TYPE = "ticket_type", _("Tipo")
+    CHANNEL = "channel", _("Canal")
+    REQUESTER = "requester", _("Solicitante")
+    ENTITY = "entity", _("Entidad")
 
 
 def _append_only_event() -> NoReturn:
@@ -630,7 +637,8 @@ class TicketEvent(models.Model):
     """One change of a ticket field, written only by the services (TKT-04). Insert-only.
 
     States stay in ``TicketStatusChange`` and assignments in ``TicketAssignment``; the
-    timeline joins the three. Values are stored as text (choice codes or primary keys).
+    timeline joins the three. Values are stored as text (choice codes, primary keys, or the
+    whole subject and description of TKT-12).
     ``is_internal`` hides the event from Solicitante and Consulta (all field events are
     internal in T46). ``by`` is empty when the system made the change.
     """
@@ -640,8 +648,9 @@ class TicketEvent(models.Model):
     )
     kind = models.CharField(_("tipo"), max_length=20, choices=EventKind.choices)
     field = models.CharField(_("campo"), max_length=20, choices=EventField.choices)
-    old_value = models.CharField(_("valor anterior"), max_length=255, blank=True)
-    new_value = models.CharField(_("valor nuevo"), max_length=255, blank=True)
+    # Text, not 255 characters: TKT-12 keeps the whole previous description.
+    old_value = models.TextField(_("valor anterior"), blank=True)
+    new_value = models.TextField(_("valor nuevo"), blank=True)
     reason = models.TextField(_("justificación"), blank=True)
     is_internal = models.BooleanField(_("interno"), default=True)
     by = models.ForeignKey(

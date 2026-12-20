@@ -29,7 +29,11 @@
   {% endwith %}{% elif item.kind == "event" %}{% with event=item.obj %}
   <li class="d-flex gap-2 mb-3 small text-body-secondary" data-event="{{ event.field }}">
     <i class="bi bi-pencil-square" aria-hidden="true"></i>
+    {% if event.field == "description" %}{# TKT-12: the previous description, whole. #}
+    <span class="flex-grow-1">{{ event.at|date:"d/m/Y H:i" }} · {% trans "Descripción editada" %} · {% if event.by %}{{ event.by.full_name|default:event.by.email }}{% else %}{% trans "Sistema" %}{% endif %}<details class="mt-1"><summary>{% trans "Ver versión anterior" %}</summary><div class="text-body" style="overflow-wrap:anywhere" data-previous-description>{{ event.old_value|linebreaksbr|default:"—" }}</div></details></span>
+    {% else %}
     <span>{{ event.at|date:"d/m/Y H:i" }} · {% if event.kind == "priority_forced" %}{% trans "Prioridad forzada" %}{% else %}{{ event.get_field_display }}{% endif %}: {{ item.old_label }} → <strong>{{ item.new_label }}</strong> · {% if event.by %}{{ event.by.full_name|default:event.by.email }}{% else %}{% trans "Sistema" %}{% endif %}{% if event.reason %}<span class="d-block">{% trans "Justificación:" %} {{ event.reason }}</span>{% endif %}</span>
+    {% endif %}
   </li>
   {% endwith %}{% elif item.kind == "assignment" %}{% with assignment=item.obj %}
   <li class="d-flex gap-2 mb-3 small text-body-secondary" data-assignment>

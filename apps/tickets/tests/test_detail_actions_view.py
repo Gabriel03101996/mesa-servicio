@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from unittest.mock import MagicMock
 
-from django.contrib.messages import get_messages
 from django.test import Client
 
 from apps.accounts.tests.mfa import login_verified
@@ -82,7 +81,7 @@ def test_tkt04_consulta_is_read_only(
     page = page_for(client, thread)
     assert 'data-form="message"' not in page
     assert buttons(page) == []
-    assert 'data-action="classify"' not in page
+    assert 'data-action="edit"' not in page  # TKT-12: Consulta only reads
     assert 'data-action="force-priority"' not in page
     data = {"kind": "public", "body": "x", "version": thread.ticket.version}
     assert client.post(url(thread, "mensajes/"), data).status_code == 403
@@ -107,7 +106,7 @@ def test_tkt06_status_buttons_match_allowed_transitions_by_role(
 def test_tkt02_force_priority_button_and_403_for_agent(thread: Thread, client: Client) -> None:
     login_verified(client, thread.desk.agent)
     assert 'data-action="force-priority"' not in page_for(client, thread)
-    assert 'data-action="classify"' in page_for(client, thread)
+    assert 'data-action="edit"' in page_for(client, thread)  # T51: impact and urgency here
     data = {"priority": Priority.P1, "justification": "x", "version": thread.ticket.version}
     assert client.post(url(thread, "prioridad/"), data).status_code == 403
 
@@ -119,13 +118,12 @@ def test_tkt02_force_priority_button_and_403_for_agent(thread: Thread, client: C
     assert (thread.ticket.priority, thread.ticket.priority_overridden) == (Priority.P1, True)
 
 
-def test_tkt02_classification_view(thread: Thread, client: Client) -> None:
+def test_tkt12_classification_form_left_the_record(thread: Thread, client: Client) -> None:
+    """T51: impact and urgency are edited with "Editar" (TKT-12); the T46 form is gone."""
     login_verified(client, thread.desk.agent)
+    assert 'data-action="classify"' not in page_for(client, thread)
     data = {"impact": Impact.HIGH, "urgency": Urgency.MEDIUM, "version": thread.ticket.version}
-    response = client.post(url(thread, "clasificacion/"), data)
-    assert response.status_code == 302
-    thread.ticket.refresh_from_db()
-    assert thread.ticket.priority == Priority.P2
+    assert client.post(url(thread, "clasificacion/"), data).status_code == 404
 
 
 def test_tkt06_resolve_view_without_note_fails_and_keeps_the_form(
@@ -214,16 +212,14 @@ def test_tkt11_stale_version_keeps_the_draft_and_saves_nothing(
     assert "Otra persona modificó este ticket" in page
     assert "Mi texto largo" in page
     assert not TicketMessage.objects.exists()
-    for action, data in (
-        ("clasificacion/", {"impact": Impact.HIGH, "urgency": Urgency.HIGH}),
-        ("estado/", {"to_status": "on_hold", "reason": "Esperando"}),
-    ):
-        response = client.post(url(thread, action), {**data, "version": stale})
-        texts = [str(m) for m in get_messages(response.wsgi_request)]
-        assert any("Otra persona modificó" in text for text in texts), action
+    # T51: the conflict is shown in the record's panel (with what changed), not as a flash.
+    data = {"to_status": "on_hold", "reason": "Esperando", "version": stale}
+    response = client.post(url(thread, "estado/"), data, follow=True)
+    page = response.content.decode()
+    assert "data-conflict" in page and "Otra persona modificó" in page
+    assert "Esperando" in page
     thread.ticket.refresh_from_db()
     assert thread.ticket.status == S.IN_PROGRESS
-    assert thread.ticket.impact == Impact.LOW
 
 
 def test_tkt04_other_requester_gets_404(thread: Thread, client: Client) -> None:

@@ -187,6 +187,7 @@ Cada requisito tiene un ID único que debe aparecer en el nombre o docstring de 
 | TKT-09 | Vincular y fusionar | Relación "duplicado de" o "relacionado con"; fusionar cancela el duplicado y copia sus anexos al principal |
 | TKT-10 | Encuesta de satisfacción | Al resolver se envía enlace de calificación 1 a 5 válido 7 días; alimenta el indicador CSAT del dashboard |
 | TKT-11 | Edición concurrente | Si dos usuarios editan el mismo ticket, el segundo recibe aviso de cambio y no sobrescribe (bloqueo optimista por versión) |
+| TKT-12 | Edición de datos del ticket | Agente (de su grupo o asignado), Coordinador y Administrador editan asunto, descripción, tipo, servicio y categoría, impacto y urgencia, canal y solicitante (la entidad se deriva del solicitante). Cada cambio guarda valor anterior y nuevo en la línea de tiempo y en la bitácora; la descripción anterior se conserva completa. El número no cambia al cambiar el tipo. Los cambios que afectan prioridad o SLA los recalculan con las reglas de 2.3 y 2.4. Tickets Cerrados y Cancelados no se editan; en Resuelto no cambia el tipo (ver 2.1). El Solicitante no edita datos. Bloqueo optimista (TKT-11) |
 
 ### 4.3 MAIL — Integración con correo electrónico
 

@@ -30,6 +30,8 @@ CHANGE_ANY_STATUS = "tickets.change_any_status"
 CHANGE_OWN_STATUS = "tickets.change_own_status"
 # TKT-05: download an attachment (its antivirus status is checked by the view).
 DOWNLOAD_ATTACHMENT = "tickets.download_attachment"
+# TKT-12: edit the ticket's data (subject, description, type, category, requester...).
+EDIT_TICKET = "tickets.edit"
 
 STAFF_ROLES: tuple[Role, ...] = (Role.ADMINISTRADOR, Role.COORDINADOR, Role.AGENTE)
 MANAGER_ROLES: tuple[Role, ...] = (Role.ADMINISTRADOR, Role.COORDINADOR)
@@ -168,6 +170,21 @@ def can_change_own_status(user: UserLike, obj: Any = None) -> bool:
     return obj is None or obj.assignee_id == user.pk
 
 
+def can_edit_ticket(user: UserLike, obj: Any = None) -> bool:
+    """TKT-12: Coordinador and Administrador edit any ticket that is not Cerrado or
+    Cancelado; an Agente those of their groups or assigned to them. Solicitante and Consulta
+    never. Without a ticket: whether the user edits tickets at all."""
+    if not _is_staff(user):
+        return False
+    if obj is None:
+        return True
+    if obj.status in FINAL_STATUSES:
+        return False
+    if has_role(user, *MANAGER_ROLES):
+        return True
+    return bool(obj.assignee_id == user.pk) or is_group_member(user, obj.group_id)
+
+
 def can_download_attachment(user: UserLike, obj: Any = None) -> bool:
     """TKT-05, spec 7.3 rule 5: whoever sees the ticket downloads the files of its public
     replies; those of internal notes only the support staff (never Solicitante nor
@@ -195,3 +212,4 @@ def register_rules() -> None:
     register_rule(CHANGE_ANY_STATUS, can_change_any_status)
     register_rule(CHANGE_OWN_STATUS, can_change_own_status)
     register_rule(DOWNLOAD_ATTACHMENT, can_download_attachment)
+    register_rule(EDIT_TICKET, can_edit_ticket)

@@ -2,4 +2,4 @@
 <option value="">---------</option>
 {% for option in options %}<option value="{{ option.pk }}">{{ option.name }}</option>
 {% endfor %}
-{% if clear_subcategories %}<select id="id_subcategory" hx-swap-oob="innerHTML"><option value="">---------</option></select>{% endif %}
+{% if clear_subcategories %}<select id="{{ subcategory_id|default:'id_subcategory' }}" hx-swap-oob="innerHTML"><option value="">---------</option></select>{% endif %}
