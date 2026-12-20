@@ -1,0 +1,16 @@
+{% load i18n %}{# TKT-05: one attachment of the timeline. While pending it polls its own status every 3 s and is replaced; a final status answers 286, which stops the polling. #}<li class="d-flex flex-wrap align-items-center gap-2 mb-1" data-attachment="{{ attachment.scan_status }}"{% if attachment.scan_status == "pending" %} hx-get="{% url 'tickets:attachment_status' ticket.number attachment.pk %}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+  <i class="bi bi-paperclip" aria-hidden="true"></i>
+  {% if attachment.is_downloadable %}
+  <a href="{% url 'tickets:attachment_download' ticket.number attachment.pk %}" style="overflow-wrap:anywhere">{{ attachment.original_name }}</a>
+  {% else %}
+  <span style="overflow-wrap:anywhere">{{ attachment.original_name }}</span>
+  {% endif %}
+  <span class="text-body-secondary">{{ attachment.size|filesizeformat }}</span>
+  {% if attachment.scan_status == "pending" %}
+  <span class="badge text-bg-secondary"><i class="bi bi-hourglass-split" aria-hidden="true"></i> {% trans "En revisión" %}</span>
+  {% elif attachment.scan_status == "quarantined" %}
+  <span class="badge text-bg-warning"><i class="bi bi-shield-exclamation" aria-hidden="true"></i> {% trans "En cuarentena" %}</span>
+  {% elif attachment.scan_status == "infected" %}
+  <span class="badge text-bg-danger"><i class="bi bi-shield-x" aria-hidden="true"></i> {% trans "Bloqueado por antivirus" %}</span>
+  {% endif %}
+</li>

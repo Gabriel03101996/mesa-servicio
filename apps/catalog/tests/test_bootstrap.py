@@ -79,6 +79,7 @@ SECTIONS = {
     "Entidad por identificar",  # CON-01, registered through apps.core.bootstrap
     "Plantillas de correo de avisos",  # NOT-01, registered through apps.core.bootstrap
     "Tareas periódicas de SLA",  # SLA-01, registered through apps.core.bootstrap
+    "Reanálisis antivirus de anexos",  # TKT-05, registered through apps.core.bootstrap
 }
 SECTION_LINE = re.compile(
     r"^(?P<name>[^:]+): (?P<counts>\d+ (?:creados|se crearían), \d+ ya existían)"
@@ -138,7 +139,8 @@ def test_cfg02_empty_database_ends_complete() -> None:
         "ClosureCode": 6,
         "TicketType": 3,
         "NumberingPolicy": 1,
-        "PeriodicTask": 3,  # holidays; SLA-01: check_sla and auto_close_resolved
+        # holidays; SLA-01: check_sla and auto_close_resolved; TKT-05: rescan_attachments
+        "PeriodicTask": 4,
         "CrontabSchedule": 1,
         "EmailTemplate": 10,  # NOT-01: one per notification event
     }
@@ -308,12 +310,13 @@ def test_cfg02_permissions_of_each_role() -> None:
     run()
     full = {f"catalog.{action}_{model}" for model in ITIL for action in ("add", "change", "view")}
     read_edit = {f"catalog.{action}_{model}" for model in ITIL for action in ("change", "view")}
-    tickets_read = {  # T41, T45, T46
+    tickets_read = {  # T41, T45, T46, T49
         "tickets.view_ticket",
         "tickets.view_ticketstatuschange",
         "tickets.view_ticketassignment",
         "tickets.view_ticketmessage",
         "tickets.view_ticketevent",
+        "tickets.view_attachment",
     }
     assert codes(Role.ADMINISTRADOR) == full | tickets_read | {
         "accounts.add_user",

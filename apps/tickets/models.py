@@ -1,5 +1,5 @@
-"""Ticket, its status and assignment history, its thread and field events, and the yearly
-number sequences (TKT-01, TKT-02, TKT-03, TKT-04, TKT-06; spec 8.2).
+"""Ticket, its status and assignment history, its thread, attachments and field events, and
+the yearly number sequences (TKT-01, TKT-02, TKT-03, TKT-04, TKT-05, TKT-06; spec 8.2).
 
 ``contract`` (CON-02) and ``csat_score`` (TKT-10) arrive in later tasks. ``search_vector`` is
 filled by a PostgreSQL trigger (spec 8.3, migration 0002), never by Python.
@@ -518,6 +518,8 @@ def _append_only_message() -> NoReturn:
 class TicketMessage(models.Model):
     """One message of a ticket's thread (TKT-04). Insert-only except ``sent_at``.
 
+    ``author`` is empty only in internal notes written by the system (TKT-05, T49).
+
     Deviation from spec 8.2 (``TicketComment``) asked by task T46: the author is always a
     ``User`` (``author_contact`` and ``inbound_email`` arrive with MAIL-03), the body is
     plain text shown escaped with its line breaks, and there is no "sistema" kind (state
@@ -532,8 +534,11 @@ class TicketMessage(models.Model):
     author = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         verbose_name=_("autor"),
+        null=True,
+        blank=True,
         on_delete=models.PROTECT,
         related_name="+",
+        help_text=_("Vacío en las notas internas que escribe el sistema."),
     )
     kind = models.CharField(_("tipo"), max_length=10, choices=MessageKind.choices)
     body = models.TextField(_("mensaje"))
@@ -571,6 +576,11 @@ class TicketMessage(models.Model):
                 condition=~Q(email_message_id=""),
                 name="tickets_message_email_id_uniq",
             ),
+            # TKT-05: only the system writes without author, and only internal notes.
+            models.CheckConstraint(
+                condition=Q(author__isnull=False) | Q(kind=MessageKind.INTERNAL),
+                name="tickets_message_system_only_internal",
+            ),
         ]
         indexes: ClassVar[list[models.Index]] = [
             models.Index(fields=["ticket", "created_at"], name="tickets_msg_ticket_at_idx"),
@@ -590,6 +600,11 @@ class TicketMessage(models.Model):
     @property
     def is_internal(self) -> bool:
         return self.kind == MessageKind.INTERNAL
+
+    @property
+    def is_system(self) -> bool:
+        """TKT-05: an internal note written by the system (for example, a blocked file)."""
+        return self.author_id is None
 
 
 class EventKind(models.TextChoices):
@@ -669,3 +684,120 @@ class TicketEvent(models.Model):
 
     def delete(self, *args: Any, **kwargs: Any) -> NoReturn:
         _append_only_event()
+
+
+# --- Attachments (TKT-05) -----------------------------------------------------------------------
+
+# TKT-05 (T49): 25 MB per file and per message, decimal (also under clamd's StreamMaxLength).
+ATTACHMENT_MAX_SIZE = 25_000_000
+
+
+class AttachmentScanStatus(models.TextChoices):
+    """Antivirus status of an attachment (spec 12.2: fail closed)."""
+
+    PENDING = "pending", _("En revisión")
+    CLEAN = "clean", _("Limpio")
+    INFECTED = "infected", _("Bloqueado por antivirus")
+    QUARANTINED = "quarantined", _("En cuarentena")
+
+
+SCANNED_STATUSES: tuple[str, ...] = (AttachmentScanStatus.CLEAN, AttachmentScanStatus.INFECTED)
+RESCAN_STATUSES: tuple[str, ...] = (AttachmentScanStatus.PENDING, AttachmentScanStatus.QUARANTINED)
+
+
+class Attachment(models.Model):
+    """A file of a thread message (TKT-05; spec 8.2).
+
+    The content lives in the private ``attachments`` storage under ``storage_path``, never at a
+    URL. It can be downloaded only when ``scan_status`` is clean; an infected file loses its
+    content and keeps this row. Deviation from spec 8.2 asked by T49: ``message`` instead of
+    ``comment`` (TicketMessage, T46) and ``detected_mime`` instead of ``content_type``: the type
+    comes from the content (python-magic), never from the browser. ``ticket`` repeats
+    ``message.ticket`` (set by the service) for TKT-09 and retention (RNF-08).
+    """
+
+    ticket = models.ForeignKey(
+        Ticket, verbose_name=_("ticket"), on_delete=models.PROTECT, related_name="attachments"
+    )
+    message = models.ForeignKey(
+        TicketMessage,
+        verbose_name=_("mensaje"),
+        on_delete=models.PROTECT,
+        related_name="attachments",
+    )
+    original_name = models.CharField(_("nombre original"), max_length=255)
+    stored_name = models.UUIDField(_("nombre almacenado"), editable=False)
+    size = models.PositiveBigIntegerField(_("tamaño (bytes)"))
+    sha256 = models.CharField(_("SHA-256"), max_length=64)
+    detected_mime = models.CharField(_("tipo detectado"), max_length=100)
+    scan_status = models.CharField(
+        _("estado del antivirus"),
+        max_length=12,
+        choices=AttachmentScanStatus.choices,
+        default=AttachmentScanStatus.PENDING,
+    )
+    scanned_at = models.DateTimeField(_("analizado el"), null=True, blank=True)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("subido por"),
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(_("fecha"), default=timezone.now)
+
+    class Meta:
+        verbose_name = _("anexo")
+        verbose_name_plural = _("anexos")
+        ordering = ("created_at", "id")
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["stored_name"], name="tickets_attachment_stored_name_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(scan_status__in=AttachmentScanStatus.values),
+                name="tickets_attachment_scan_status_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(size__gt=0) & Q(size__lte=ATTACHMENT_MAX_SIZE),
+                name="tickets_attachment_size_range",
+            ),
+            models.CheckConstraint(
+                condition=Q(sha256__regex=r"^[0-9a-f]{64}$"),
+                name="tickets_attachment_sha256_hex",
+            ),
+            models.CheckConstraint(
+                condition=~Q(original_name=""), name="tickets_attachment_name_not_empty"
+            ),
+            models.CheckConstraint(
+                condition=(Q(scan_status__in=SCANNED_STATUSES) & Q(scanned_at__isnull=False))
+                | (~Q(scan_status__in=SCANNED_STATUSES) & Q(scanned_at__isnull=True)),
+                name="tickets_attachment_scanned_iff_final",
+            ),
+        ]
+        indexes: ClassVar[list[models.Index]] = [
+            # The sweep of rescan_attachments (spec 12.2).
+            models.Index(
+                fields=["created_at"],
+                condition=Q(scan_status__in=RESCAN_STATUSES),
+                name="tickets_attach_rescan_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.original_name
+
+    def delete(self, *args: Any, **kwargs: Any) -> NoReturn:
+        raise PermissionDenied("Los anexos no se borran: se conserva el registro.")
+
+    @property
+    def storage_path(self) -> str:
+        """Path in the ``attachments`` storage: ``ab/abcdef…`` (no user input in it)."""
+        return storage_path_for(self.stored_name.hex)
+
+    @property
+    def is_downloadable(self) -> bool:
+        return self.scan_status == AttachmentScanStatus.CLEAN
+
+
+def storage_path_for(stored_hex: str) -> str:
+    return f"{stored_hex[:2]}/{stored_hex}"

@@ -10,7 +10,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.forms import Form
-from django.http import HttpRequest, HttpResponse
+from django.http import FileResponse, Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -43,12 +43,13 @@ from .forms import (
     active_subcategories,
     closure_codes,
 )
-from .models import MessageKind, Ticket
+from .models import AttachmentScanStatus, MessageKind, Ticket
 from .rules import (
     ADD_INTERNAL_NOTE,
     ASSIGN_TICKET,
     CREATE_FOR_OTHERS,
     CREATE_TICKET,
+    DOWNLOAD_ATTACHMENT,
     EDIT_CLASSIFICATION,
     ESCALATE_TICKET,
     FORCE_PRIORITY,
@@ -63,6 +64,7 @@ from .selectors import (
     assignable_agents,
     assignment_groups,
     available_views,
+    get_ticket_attachment,
     get_visible_ticket,
     list_tickets,
     resolve_priority,
@@ -76,12 +78,14 @@ from .services import (
     add_internal_note,
     add_public_reply,
     assign_ticket,
+    attachment_storage,
     change_status,
     create_requester_ticket,
     create_ticket,
     delete_filter,
     escalate_ticket,
     force_priority,
+    record_attachment_download,
     save_filter,
     take_ticket,
     update_classification,
@@ -305,15 +309,23 @@ class _RecordActionView(View):
 
 
 class TicketMessageView(_RecordActionView):
-    """TKT-04: public reply or internal note."""
+    """TKT-04, TKT-05: public reply or internal note, with attachments."""
 
     form_key = "message"
     draft_fields = ("kind", "body", "time_spent")
 
+    def keep_draft(self, ticket_number: str) -> None:
+        super().keep_draft(ticket_number)
+        if self.request.FILES:  # a browser cannot get the chosen files back
+            messages.warning(
+                self.request,
+                _("El mensaje no se guardó: seleccione de nuevo los archivos que quiere adjuntar."),
+            )
+
     def post(self, request: HttpRequest, number: str) -> HttpResponse:
         ticket = self.ticket()
         user: Any = request.user
-        form = MessageForm(request.POST, staff=can(user, ADD_INTERNAL_NOTE, ticket))
+        form = MessageForm(request.POST, request.FILES, staff=can(user, ADD_INTERNAL_NOTE, ticket))
         if not form.is_valid():
             return self.invalid(form, ticket)
         data = form.cleaned_data
@@ -323,6 +335,7 @@ class TicketMessageView(_RecordActionView):
             user,
             data["body"],
             data.get("time_spent"),
+            attachments=data.get("attachments") or [],
             expected_version=data["version"],
             request=request,
         )
@@ -330,7 +343,67 @@ class TicketMessageView(_RecordActionView):
             messages.success(request, _("Respuesta enviada"))
         else:
             messages.success(request, _("Nota interna guardada"))
+        if data.get("attachments"):
+            messages.info(
+                request, _("Los anexos se podrán descargar cuando el antivirus los revise.")
+            )
         return redirect("tickets:detail", number=ticket.number)
+
+
+# htmx stops polling an element when its request answers 286 (and still swaps the content).
+HTMX_STOP_POLLING = 286
+
+
+@login_required
+@require_GET
+def attachment_status(request: HttpRequest, number: str, pk: int) -> HttpResponse:
+    """TKT-05: the attachment's line of the timeline, polled with htmx while it is pending.
+
+    Same permission as the download (ticket and message; 404 otherwise) but any antivirus
+    status: 200 while pending (the line keeps polling), 286 once clean, infected or
+    quarantined, which stops the polling (a quarantined file is rescanned every 5 min, spec
+    12.2, and shows its new status on reload). Not audited: it returns no content.
+    """
+    ticket = get_visible_ticket(request.user, number)
+    attachment = get_ticket_attachment(ticket, pk)
+    if attachment is None or not can(request.user, DOWNLOAD_ATTACHMENT, attachment):
+        raise Http404
+    pending = attachment.scan_status == AttachmentScanStatus.PENDING
+    response = render(
+        request,
+        "tickets/_attachment.html",
+        {"ticket": ticket, "attachment": attachment},
+        status=200 if pending else HTMX_STOP_POLLING,
+    )
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@login_required
+@require_GET
+def attachment_download(request: HttpRequest, number: str, pk: int) -> FileResponse:
+    """TKT-05: download one attachment. 404 for a ticket the user may not see, a file of
+    another ticket, a file of an internal note for Solicitante or Consulta, and a file that
+    is not clean (pending, quarantined or infected). Audited (spec 12.5)."""
+    ticket = get_visible_ticket(request.user, number)
+    attachment = get_ticket_attachment(ticket, pk)
+    if (
+        attachment is None
+        or not can(request.user, DOWNLOAD_ATTACHMENT, attachment)
+        or not attachment.is_downloadable
+    ):
+        raise Http404
+    content = attachment_storage().open(attachment.storage_path, "rb")
+    record_attachment_download(request.user, attachment, request)  # type: ignore[arg-type]
+    response = FileResponse(
+        content,
+        as_attachment=True,
+        filename=attachment.original_name,
+        content_type=attachment.detected_mime,
+    )
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 
 class TicketClassificationView(_RecordActionView):

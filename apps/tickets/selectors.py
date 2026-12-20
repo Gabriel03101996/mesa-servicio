@@ -55,6 +55,8 @@ from apps.tickets.models import (
     FINAL_STATUSES,
     OPEN_STATUSES,
     RUNNING_STATUSES,
+    Attachment,
+    AttachmentScanStatus,
     EventField,
     MessageKind,
     SavedFilter,
@@ -181,7 +183,7 @@ def ticket_timeline(user: UserLike, ticket: Ticket) -> list[TimelineItem]:
     Without the ``tickets.view_internal`` permission (Solicitante, Consulta) internal notes,
     internal events and assignments are filtered out in the queries, never in the template.
     """
-    messages = ticket.messages.select_related("author")
+    messages = ticket.messages.select_related("author").prefetch_related("attachments")
     events_qs = ticket.events.select_related("by")
     assignments = ticket_assignment_history(ticket)
     if not can(user, VIEW_INTERNAL_ACTION, ticket):
@@ -612,4 +614,28 @@ def auto_close_candidates(
         .exclude(pk__in=list(exclude))
         .order_by("resolved_at", "pk")
         .values_list("pk", flat=True)[:limit]
+    )
+
+
+# --- Attachments (TKT-05) ---------------------------------------------------------------------
+
+
+def get_ticket_attachment(ticket: Ticket, pk: int) -> Attachment | None:
+    """Attachment ``pk`` of ``ticket`` (``None`` if it belongs to another ticket), with its
+    message for the permission check."""
+    return (
+        Attachment.objects.select_related("message", "ticket").filter(pk=pk, ticket=ticket).first()
+    )
+
+
+def rescan_candidates(pending_before: dt.datetime, *, limit: int) -> list[int]:
+    """Spec 12.2: ids of the quarantined attachments and of the pending ones created before
+    ``pending_before``, oldest first."""
+    return list(
+        Attachment.objects.filter(
+            Q(scan_status=AttachmentScanStatus.QUARANTINED)
+            | Q(scan_status=AttachmentScanStatus.PENDING, created_at__lt=pending_before)
+        )
+        .order_by("created_at", "id")
+        .values_list("id", flat=True)[:limit]
     )

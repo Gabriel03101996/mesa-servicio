@@ -65,6 +65,7 @@ class AuditAction(models.TextChoices):
     CONFIG_CHANGED = "config_changed", _("Cambio de configuración")
     REPORT_EXPORTED = "report_exported", _("Exportación de reporte")
     ATTACHMENT_DOWNLOADED = "attachment_downloaded", _("Descarga de anexo")
+    ATTACHMENT_INFECTED = "attachment_infected", _("Anexo bloqueado por antivirus")
     SENSITIVE_DATA_VIEWED = "sensitive_data_viewed", _("Consulta de datos sensibles")
     REJECTED_INBOX_ACTION = "rejected_inbox_action", _("Acción en bandeja de rechazados")
     STAFF_CREATED = "staff_created", _("Creación de ficha de personal")

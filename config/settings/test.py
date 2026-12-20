@@ -27,6 +27,7 @@ os.environ["EMAIL_URL"] = "memorymail://"
 os.environ["STORAGE_BACKEND"] = "filesystem"
 os.environ["CLAMD_HOST"] = "localhost"
 os.environ["MEDIA_ROOT"] = str(Path(tempfile.gettempdir()) / "servicedesk-test-media")
+os.environ["ATTACHMENTS_ROOT"] = str(Path(tempfile.gettempdir()) / "servicedesk-test-attachments")
 
 from .base import *
 

@@ -21,13 +21,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH"
 
-# libmagic1: lo usará python-magic (TKT-05). libpq5: respaldo por si psycopg usa la libpq del sistema.
+# libmagic1 (+ libmagic-mgc): python-magic detecta el tipo real de cada anexo (TKT-05). Solo
+# hace falta aquí: python-magic es Python puro (ctypes), builder no compila nada con ella y
+# dev hereda de runtime. libpq5: respaldo por si psycopg usa la libpq del sistema.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libmagic1 libpq5 \
     && rm -rf /var/lib/apt/lists/*
 
+# Anexos privados (TKT-05, spec 14.1): fuera de /app y de cualquier raíz web. Se crea con
+# dueño app para que el volumen con nombre que se monta aquí herede esos permisos.
 RUN groupadd --gid 1000 app \
-    && useradd --uid 1000 --gid app --create-home --shell /usr/sbin/nologin app
+    && useradd --uid 1000 --gid app --create-home --shell /usr/sbin/nologin app \
+    && install -d -o app -g app -m 0750 /var/lib/servicedesk/attachments
 
 COPY --from=builder /opt/venv /opt/venv
 

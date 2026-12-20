@@ -1,4 +1,4 @@
-{% load i18n %}<form method="post" action="{% url 'tickets:message' ticket.number %}" class="card" data-form="message">
+{% load i18n %}<form method="post" action="{% url 'tickets:message' ticket.number %}" class="card" data-form="message" enctype="multipart/form-data">
   <div class="card-body">
     {% csrf_token %}{{ message_form.version }}
     {% if message_form.staff %}
@@ -16,6 +16,11 @@
     <div class="mb-3">
       <label class="form-label" for="{{ message_form.body.id_for_label }}">{% if message_form.staff %}{{ message_form.body.label }}{% else %}{% trans "Respuesta" %}{% endif %}</label>
       {{ message_form.body }}
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="{{ message_form.attachments.id_for_label }}">{{ message_form.attachments.label }} <span class="text-body-secondary">({% trans "opcional" %})</span></label>
+      {{ message_form.attachments }}
+      <div class="form-text" id="{{ message_form.attachments.id_for_label }}_help">{{ message_form.attachments.help_text }}</div>
     </div>
     {% if message_form.time_spent %}
     <div class="mb-3 col-sm-6">

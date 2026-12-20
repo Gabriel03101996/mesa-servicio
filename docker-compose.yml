@@ -13,6 +13,7 @@ services:
       - "8000:8000"
     volumes:
       - .:/app  # código montado: recarga automática
+      - attachments:/var/lib/servicedesk/attachments  # TKT-05: anexos privados, fuera de /app
     depends_on:
       db:
         condition: service_healthy
@@ -31,12 +32,17 @@ services:
     env_file: .env
     volumes:
       - .:/app
+      - attachments:/var/lib/servicedesk/attachments  # TKT-05: el worker los escanea
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
       mailpit:
+        condition: service_started
+      # TKT-05: sin ClamAV los anexos quedan en cuarentena (spec 12.2); no espera a que esté
+      # sano porque la primera descarga de firmas tarda varios minutos.
+      clamav:
         condition: service_started
 
   # Exactamente una instancia: dos duplicarían las tareas programadas (spec 14.1).
@@ -102,5 +108,6 @@ services:
 
 volumes:
   pgdata:
+  attachments:
   redisdata:
   clamdata:

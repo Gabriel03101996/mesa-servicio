@@ -1397,6 +1397,12 @@ python-json-logger==4.2.0 \
     # via
     #   -c requirements/prod.txt
     #   -r requirements/base.in
+python-magic==0.4.27 \
+    --hash=sha256:c1ba14b08e4a5f5c31a302b7721239695b2f0f058d125bd5ce1ee36b9d9d3c3b \
+    --hash=sha256:c212960ad306f700aa0d01e5d7a325d20548ff97eb9920dcd29513174f0294d3
+    # via
+    #   -c requirements/prod.txt
+    #   -r requirements/base.in
 python-slugify==9.2.0 \
     --hash=sha256:7298dcfc65e9ccdf834b3c398f163af0d09a9a8fc1ee6a7b2dffd8d38bfb756e \
     --hash=sha256:cee32948083476013804de1667724fb1362dacb71e47b1d5d92adf8db6ee3298

@@ -34,4 +34,16 @@ urlpatterns: list[URLPattern] = [
         name="force_priority",
     ),
     re_path(r"^(?P<number>[A-Z]{2,5}-\d{4}-\d+)/estado/$", views.ticket_status, name="status"),
+    # TKT-05: download of an attachment, after the permission and antivirus checks.
+    re_path(
+        r"^(?P<number>[A-Z]{2,5}-\d{4}-\d+)/anexos/(?P<pk>\d+)/$",
+        views.attachment_download,
+        name="attachment_download",
+    ),
+    # TKT-05: status of an attachment, polled by htmx while the antivirus reviews it.
+    re_path(
+        r"^(?P<number>[A-Z]{2,5}-\d{4}-\d+)/anexos/(?P<pk>\d+)/estado/$",
+        views.attachment_status,
+        name="attachment_status",
+    ),
 ]

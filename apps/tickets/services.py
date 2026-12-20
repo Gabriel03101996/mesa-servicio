@@ -1,20 +1,23 @@
-"""Ticket write services (TKT-01, TKT-02, TKT-03, TKT-04, TKT-06, TKT-08, USR-03, NOT-01,
-SLA-01; spec 7.3 rule 2).
+"""Ticket write services (TKT-01, TKT-02, TKT-03, TKT-04, TKT-05, TKT-06, TKT-08, USR-03,
+NOT-01, SLA-01; spec 7.3 rule 2).
 
 ``create_ticket`` is the only way a ticket is born: web form, phone and, later, mail intake.
-Attachments (TKT-05) arrive in a later task.
+Attachments (TKT-05) come with the thread messages; those of the creation form arrive later.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from email.utils import make_msgid, parseaddr
+from functools import partial
 from typing import Any
 
 from django.conf import settings
+from django.core.files.storage import storages
+from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.http import Http404, HttpRequest
 from django.utils import timezone
@@ -31,6 +34,7 @@ from apps.catalog.selectors import (
     get_business_schedule,
 )
 from apps.contracts.models import Entity
+from apps.core.antivirus import AntivirusUnavailable, get_scanner
 from apps.core.audit import record_event
 from apps.core.business_time import WorkSchedule, add_business_minutes
 from apps.core.exceptions import BusinessRuleViolation
@@ -40,9 +44,13 @@ from apps.core.permissions import Role, can, ensure_can, has_role, is_active_sup
 from apps.core.services import BootstrapResult
 from apps.staff.models import SupportGroup
 from apps.staff.selectors import get_default_group
+from apps.tickets.attachments import ValidatedUpload, validate_uploads
 from apps.tickets.models import (
     OPEN_STATUSES,
+    SCANNED_STATUSES,
     AssignmentKind,
+    Attachment,
+    AttachmentScanStatus,
     Channel,
     EventField,
     EventKind,
@@ -55,6 +63,7 @@ from apps.tickets.models import (
     TicketMessage,
     TicketStatus,
     TicketStatusChange,
+    storage_path_for,
 )
 from apps.tickets.notifications import (
     became_p1,
@@ -84,11 +93,12 @@ from apps.tickets.selectors import (
     auto_close_candidates,
     is_assignable,
     is_higher_level,
+    rescan_candidates,
     resolve_priority,
     sla_candidates,
     sla_condition,
 )
-from apps.tickets.tasks import send_public_reply_email
+from apps.tickets.tasks import scan_attachment, send_public_reply_email
 from apps.tickets.workflow import (
     BREACH_FIELDS,
     AssignmentChange,
@@ -596,22 +606,114 @@ def _touch(ticket: Ticket, by: User) -> None:
     ticket.save()
 
 
-@transaction.atomic
+# --- Attachments of the thread (TKT-05) -------------------------------------------------------
+
+
+def attachment_storage() -> Any:
+    """The private storage of the attachments (``STORAGES["attachments"]``)."""
+    return storages["attachments"]
+
+
+def _store_attachments(
+    message: TicketMessage, uploads: Sequence[ValidatedUpload], by: User
+) -> list[int]:
+    """Save the content and the row of each validated file of ``message``, inside the
+    message's transaction, and queue its scan on commit (spec 7.3 rule 2)."""
+    storage = attachment_storage()
+    ids: list[int] = []
+    for upload in uploads:
+        path = storage_path_for(upload.stored_name.hex)
+        upload.file.seek(0)
+        saved = storage.save(path, upload.file)
+        if saved != path:  # a UUID never collides; never keep a file under another name
+            storage.delete(saved)
+            raise RuntimeError("attachment_path_collision")
+        attachment = Attachment.objects.create(
+            ticket_id=message.ticket_id,
+            message=message,
+            original_name=upload.original_name,
+            stored_name=upload.stored_name,
+            size=upload.size,
+            sha256=upload.sha256,
+            detected_mime=upload.detected_mime,
+            uploaded_by=by,
+            created_at=message.created_at,
+        )
+        transaction.on_commit(partial(scan_attachment.delay, attachment.pk))
+        ids.append(attachment.pk)
+    return ids
+
+
+def _discard_stored(uploads: Sequence[ValidatedUpload]) -> None:
+    """Delete what a failed message left in the storage (its rows were rolled back)."""
+    storage = attachment_storage()
+    for upload in uploads:
+        try:
+            storage.delete(storage_path_for(upload.stored_name.hex))
+        except OSError:
+            logger.warning("attachment_discard_failed stored_name=%s", upload.stored_name)
+
+
+def _post_with_attachments(
+    action: str,
+    post: Any,
+    author: User,
+    attachments: Sequence[UploadedFile],
+    **kwargs: Any,
+) -> TicketMessage:
+    """TKT-05: validate every file before writing anything (a rejection stores nothing), then
+    ``post`` the message in its transaction; if that fails, the stored files are removed."""
+    ensure_can(author, action)
+    uploads = validate_uploads(attachments) if attachments else []
+    try:
+        message: TicketMessage = post(author=author, uploads=uploads, **kwargs)
+    except Exception:
+        _discard_stored(uploads)
+        raise
+    return message
+
+
 def add_public_reply(
     ticket: Ticket,
     author: User,
     body: str,
     time_spent: int | None = None,
     *,
+    attachments: Sequence[UploadedFile] = (),
     expected_version: int | None = None,
     request: HttpRequest | None = None,
 ) -> TicketMessage:
-    """TKT-04: public reply of the staff or of the Solicitante whose ticket it is.
+    """TKT-04: public reply of the staff or of the Solicitante whose ticket it is, with up
+    to 10 attachments (TKT-05).
 
     Sent by email to the requester (never back to them when they wrote it); a reply of the
     requester notifies their agent or, without one, the group (NOT-01). Raises
     ``PermissionDenied``, ``ConcurrencyConflict`` or ``BusinessRuleViolation``.
     """
+    return _post_with_attachments(
+        REPLY_PUBLIC,
+        _add_public_reply,
+        author,
+        attachments,
+        ticket=ticket,
+        body=body,
+        time_spent=time_spent,
+        expected_version=expected_version,
+        request=request,
+    )
+
+
+@transaction.atomic
+def _add_public_reply(
+    *,
+    ticket: Ticket,
+    author: User,
+    body: str,
+    time_spent: int | None,
+    uploads: Sequence[ValidatedUpload],
+    expected_version: int | None,
+    request: HttpRequest | None,
+) -> TicketMessage:
     ensure_can(author, REPLY_PUBLIC)
     body = _clean_body(body, _("Escriba la respuesta."))
     _check_time_spent(author, time_spent)
@@ -621,17 +723,17 @@ def add_public_reply(
     ensure_can(author, REPLY_PUBLIC, locked)
     now = timezone.now()
     message = _post_public_reply(locked, author, body, time_spent, now)
+    attachment_ids = _store_attachments(message, uploads, author)
     by_requester = locked.requester.user_id == author.pk
     if by_requester and locked.status == TicketStatus.RESOLVED:
         locked = _reopen(locked, author, request)
     _mark_breaches(locked, now, author)
     _touch(locked, author)
+    detail: dict[str, Any] = {"number": locked.number, "message": message.pk}
+    if attachment_ids:
+        detail["attachments"] = attachment_ids
     record_event(
-        AuditAction.TICKET_PUBLIC_REPLY,
-        actor=author,
-        obj=locked,
-        request=request,
-        detail={"number": locked.number, "message": message.pk},
+        AuditAction.TICKET_PUBLIC_REPLY, actor=author, obj=locked, request=request, detail=detail
     )
     if by_requester:
         notify_requester_reply(locked, author)
@@ -664,17 +766,42 @@ def _reopen(ticket: Ticket, by: User, request: HttpRequest | None) -> Ticket:
     return reopened
 
 
-@transaction.atomic
 def add_internal_note(
     ticket: Ticket,
     author: User,
     body: str,
     time_spent: int | None = None,
     *,
+    attachments: Sequence[UploadedFile] = (),
     expected_version: int | None = None,
     request: HttpRequest | None = None,
 ) -> TicketMessage:
-    """TKT-04: internal note of the support staff; never sent by email."""
+    """TKT-04: internal note of the support staff, never sent by email, with up to 10
+    attachments that only the staff may download (TKT-05)."""
+    return _post_with_attachments(
+        ADD_INTERNAL_NOTE,
+        _add_internal_note,
+        author,
+        attachments,
+        ticket=ticket,
+        body=body,
+        time_spent=time_spent,
+        expected_version=expected_version,
+        request=request,
+    )
+
+
+@transaction.atomic
+def _add_internal_note(
+    *,
+    ticket: Ticket,
+    author: User,
+    body: str,
+    time_spent: int | None,
+    uploads: Sequence[ValidatedUpload],
+    expected_version: int | None,
+    request: HttpRequest | None,
+) -> TicketMessage:
     ensure_can(author, ADD_INTERNAL_NOTE)
     body = _clean_body(body, _("Escriba la nota."))
     _check_time_spent(author, time_spent)
@@ -688,13 +815,13 @@ def add_internal_note(
         time_spent_minutes=time_spent,
         created_at=timezone.now(),
     )
+    attachment_ids = _store_attachments(message, uploads, author)
     _touch(locked, author)
+    detail: dict[str, Any] = {"number": locked.number, "message": message.pk}
+    if attachment_ids:
+        detail["attachments"] = attachment_ids
     record_event(
-        AuditAction.TICKET_INTERNAL_NOTE,
-        actor=author,
-        obj=locked,
-        request=request,
-        detail={"number": locked.number, "message": message.pk},
+        AuditAction.TICKET_INTERNAL_NOTE, actor=author, obj=locked, request=request, detail=detail
     )
     return message
 
@@ -1072,15 +1199,11 @@ SLA_PERIODIC_TASKS: tuple[tuple[str, str, int, str], ...] = (
 )
 
 
-@transaction.atomic
-def ensure_sla_periodic_tasks() -> BootstrapResult:
-    """Beat entries of ``check_sla`` (every 60 s) and ``auto_close_resolved`` (every hour).
-
-    Bootstrap step (spec 10.2, 14.3): creates only the missing ones, by name, and never
-    changes an existing entry (an administrator may have adjusted it).
-    """
+def _ensure_interval_tasks(specs: Sequence[tuple[str, str, int, str]]) -> BootstrapResult:
+    """Create the missing beat entries of ``specs`` by name; never change an existing entry
+    (an administrator may have adjusted it)."""
     result = BootstrapResult()
-    for name, task, every, period in SLA_PERIODIC_TASKS:
+    for name, task, every, period in specs:
         if PeriodicTask.objects.filter(name=name).exists():
             result.existing += 1
             continue
@@ -1088,3 +1211,142 @@ def ensure_sla_periodic_tasks() -> BootstrapResult:
         PeriodicTask.objects.create(name=name, task=task, interval=interval)
         result.created += 1
     return result
+
+
+@transaction.atomic
+def ensure_sla_periodic_tasks() -> BootstrapResult:
+    """Beat entries of ``check_sla`` (every 60 s) and ``auto_close_resolved`` (every hour).
+
+    Bootstrap step (spec 10.2, 14.3): creates only the missing ones.
+    """
+    return _ensure_interval_tasks(SLA_PERIODIC_TASKS)
+
+
+# --- Antivirus scan and download of attachments (TKT-05; spec 12.2, 12.5) --------------------
+
+RESCAN_TASK_NAME = "Reanálisis antivirus de anexos"
+# Spec 12.2: "una tarea reintenta cada 5 min" (T49 said 10; the specification prevails).
+ATTACHMENT_PERIODIC_TASKS: tuple[tuple[str, str, int, str], ...] = (
+    (RESCAN_TASK_NAME, "apps.tickets.tasks.rescan_attachments", 5, IntervalSchedule.MINUTES),
+)
+RESCAN_LOCK_TIMEOUT = 10 * 60
+# A pending file younger than this still has its own scan queued on commit.
+RESCAN_PENDING_GRACE = dt.timedelta(minutes=2)
+RESCAN_BATCH = 200
+
+
+@transaction.atomic
+def ensure_attachment_periodic_tasks() -> BootstrapResult:
+    """Beat entry of ``rescan_attachments`` (every 5 min); bootstrap step (spec 10.2, 12.2)."""
+    return _ensure_interval_tasks(ATTACHMENT_PERIODIC_TASKS)
+
+
+def _blocked_note_body(attachment: Attachment) -> str:
+    return _("El anexo «%(name)s» fue bloqueado por el antivirus y su contenido se eliminó.") % {
+        "name": attachment.original_name
+    }
+
+
+@transaction.atomic
+def scan_attachment_now(attachment_id: int) -> str | None:
+    """TKT-05: scan one attachment with ClamAV and record the verdict.
+
+    - clean: the file can be downloaded.
+    - infected: its content is deleted, the row stays, the ticket gets an internal note
+      written by the system (it does not change the ticket's version, so nobody editing the
+      ticket gets a conflict) and an ``attachment_infected`` audit event.
+    - ClamAV unavailable or content missing: quarantined, never clean (fail closed, 12.2).
+
+    Idempotent: the row is locked (``skip_locked``, so a concurrent scan of the same file
+    is skipped) and a file already clean or infected is left alone. Returns the new status,
+    or ``None`` when nothing was done. Only ids are logged, never names nor content.
+    """
+    attachment = (
+        Attachment.objects.select_for_update(skip_locked=True, of=("self",))
+        .select_related("ticket")
+        .filter(pk=attachment_id)
+        .first()
+    )
+    if attachment is None or attachment.scan_status in SCANNED_STATUSES:
+        logger.info("attachment_scan_skipped attachment_id=%s", attachment_id)
+        return None
+    storage = attachment_storage()
+    try:
+        with storage.open(attachment.storage_path, "rb") as content:
+            result = get_scanner().scan(content)
+    except (AntivirusUnavailable, OSError) as exc:
+        attachment.scan_status = AttachmentScanStatus.QUARANTINED
+        attachment.save(update_fields=["scan_status"])
+        logger.warning(
+            "attachment_quarantined attachment_id=%s reason=%s",
+            attachment_id,
+            getattr(exc, "code", type(exc).__name__),
+        )
+        return attachment.scan_status
+    now = timezone.now()
+    attachment.scanned_at = now
+    if not result.infected:
+        attachment.scan_status = AttachmentScanStatus.CLEAN
+        attachment.save(update_fields=["scan_status", "scanned_at"])
+        logger.info("attachment_clean attachment_id=%s", attachment_id)
+        return attachment.scan_status
+    storage.delete(attachment.storage_path)
+    attachment.scan_status = AttachmentScanStatus.INFECTED
+    attachment.save(update_fields=["scan_status", "scanned_at"])
+    note = TicketMessage.objects.create(
+        ticket_id=attachment.ticket_id,
+        author=None,
+        kind=MessageKind.INTERNAL,
+        body=_blocked_note_body(attachment),
+        created_at=now,
+    )
+    record_event(
+        AuditAction.ATTACHMENT_INFECTED,
+        obj=attachment,
+        detail={
+            "number": attachment.ticket.number,
+            "attachment": attachment.pk,
+            "message": attachment.message_id,
+            "note": note.pk,
+            "signature": result.signature,
+        },
+    )
+    logger.warning("attachment_infected attachment_id=%s", attachment_id)
+    return attachment.scan_status
+
+
+def rescan_attachments(now: dt.datetime | None = None) -> int:
+    """Spec 12.2: queue a new scan of every quarantined file and of the pending ones whose
+    own scan did not run (older than 2 minutes), in batches. Returns how many were queued."""
+    ids = rescan_candidates((now or timezone.now()) - RESCAN_PENDING_GRACE, limit=RESCAN_BATCH)
+    for attachment_id in ids:
+        scan_attachment.delay(attachment_id)
+    logger.info("attachment_rescan_queued count=%s", len(ids))
+    return len(ids)
+
+
+def run_rescan_attachments(now: dt.datetime | None = None) -> int | None:
+    """``rescan_attachments`` under the Redis lock; ``None`` if another run holds it."""
+    with redis_lock("rescan_attachments", timeout=RESCAN_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.info("rescan_attachments_skipped reason=locked")
+            return None
+        return rescan_attachments(now)
+
+
+@transaction.atomic
+def record_attachment_download(
+    user: User, attachment: Attachment, request: HttpRequest | None = None
+) -> None:
+    """Spec 12.5: every download of an attachment goes to the audit log."""
+    record_event(
+        AuditAction.ATTACHMENT_DOWNLOADED,
+        actor=user,
+        obj=attachment,
+        request=request,
+        detail={
+            "number": attachment.ticket.number,
+            "attachment": attachment.pk,
+            "message": attachment.message_id,
+        },
+    )

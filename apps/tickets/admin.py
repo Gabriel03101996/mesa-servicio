@@ -1,5 +1,5 @@
-"""Read-only admin for tickets, their status history, assignments, thread and field events
-(TKT-06, TKT-03, TKT-04).
+"""Read-only admin for tickets, their status history, assignments, thread, attachments and
+field events (TKT-06, TKT-03, TKT-04, TKT-05).
 
 Tickets change only through ``apps.tickets.workflow`` and the services (spec 7.3 rule 3),
 so the admin can neither add, edit nor delete them.
@@ -13,6 +13,7 @@ from django.contrib import admin
 from django.http import HttpRequest
 
 from apps.tickets.models import (
+    Attachment,
     Ticket,
     TicketAssignment,
     TicketEvent,
@@ -102,3 +103,24 @@ class TicketEventAdmin(ReadOnlyMixin, admin.ModelAdmin):
     search_fields = ("ticket__number",)
     list_select_related = ("ticket", "by")
     date_hierarchy = "at"
+
+
+@admin.register(Attachment)
+class AttachmentAdmin(ReadOnlyMixin, admin.ModelAdmin):
+    """TKT-05: metadata only. The content is never served from here: the only download is
+    the record's, which checks the permission and the antivirus status and is audited."""
+
+    list_display = (
+        "original_name",
+        "ticket",
+        "scan_status",
+        "size",
+        "detected_mime",
+        "uploaded_by",
+        "created_at",
+    )
+    list_filter = ("scan_status",)
+    search_fields = ("ticket__number", "sha256")
+    list_select_related = ("ticket", "uploaded_by")
+    date_hierarchy = "created_at"
+    exclude = ("stored_name",)

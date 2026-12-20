@@ -1,5 +1,6 @@
 """Celery tasks of the tickets app (spec 10.1, 10.2): public replies by email (queue
-``mail``, spec 9.3), and the SLA control and automatic closing (queue ``default``, SLA-01)."""
+``mail``, spec 9.3), the SLA control and automatic closing (queue ``default``, SLA-01), and
+the antivirus scan of attachments (queue ``default``, TKT-05)."""
 
 from __future__ import annotations
 
@@ -115,3 +116,21 @@ def auto_close_resolved() -> int | None:
     from apps.tickets.services import run_auto_close_resolved
 
     return run_auto_close_resolved()
+
+
+@shared_task(name="apps.tickets.tasks.scan_attachment")
+def scan_attachment(attachment_id: int) -> str | None:
+    """TKT-05: scan one attachment with ClamAV, queued when its message commits.
+    Idempotent; returns the new status or ``None`` when nothing was done."""
+    from apps.tickets.services import scan_attachment_now
+
+    return scan_attachment_now(attachment_id)
+
+
+@shared_task(name="apps.tickets.tasks.rescan_attachments")
+def rescan_attachments() -> int | None:
+    """TKT-05, spec 12.2: every 5 min, queue again the quarantined and stuck pending files.
+    ``None`` when skipped because another run holds the lock."""
+    from apps.tickets.services import run_rescan_attachments
+
+    return run_rescan_attachments()

@@ -4,7 +4,7 @@
   <li class="card mb-3{% if message.is_internal %} bg-warning-subtle border-warning-subtle{% endif %}" data-message="{{ message.kind }}">
     <div class="card-body">
       <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-        <strong>{{ message.author.full_name|default:message.author.email }}</strong>
+        <strong>{% if message.is_system %}{% trans "Sistema" %}{% else %}{{ message.author.full_name|default:message.author.email }}{% endif %}</strong>
         {% if message.is_internal %}
         <span class="badge text-bg-warning" data-internal-label><i class="bi bi-lock-fill" aria-hidden="true"></i> {% trans "Interna" %}</span>
         {% else %}
@@ -13,6 +13,12 @@
         <span class="text-body-secondary small ms-auto">{{ message.created_at|date:"d/m/Y H:i" }}{% if message.time_spent_minutes %} · {% blocktrans count minutes=message.time_spent_minutes %}{{ minutes }} minuto dedicado{% plural %}{{ minutes }} minutos dedicados{% endblocktrans %}{% endif %}</span>
       </div>
       <div class="sd-message-body" style="overflow-wrap:anywhere">{{ message.body|linebreaksbr }}</div>
+      {% with attachments=message.attachments.all %}{% if attachments %}
+      <ul class="list-unstyled mt-3 mb-0 small" aria-label="{% trans 'Anexos' %}" aria-live="polite" data-attachments>
+        {% for attachment in attachments %}{% include "tickets/_attachment.html" %}
+        {% endfor %}
+      </ul>
+      {% endif %}{% endwith %}
     </div>
   </li>
   {% endwith %}{% elif item.kind == "status" %}{% with change=item.obj %}

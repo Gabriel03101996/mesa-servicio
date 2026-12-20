@@ -28,6 +28,8 @@ FORCE_PRIORITY = "tickets.force_priority"
 # TKT-06 from the record: every manual transition, or only those of one's own tickets.
 CHANGE_ANY_STATUS = "tickets.change_any_status"
 CHANGE_OWN_STATUS = "tickets.change_own_status"
+# TKT-05: download an attachment (its antivirus status is checked by the view).
+DOWNLOAD_ATTACHMENT = "tickets.download_attachment"
 
 STAFF_ROLES: tuple[Role, ...] = (Role.ADMINISTRADOR, Role.COORDINADOR, Role.AGENTE)
 MANAGER_ROLES: tuple[Role, ...] = (Role.ADMINISTRADOR, Role.COORDINADOR)
@@ -166,6 +168,17 @@ def can_change_own_status(user: UserLike, obj: Any = None) -> bool:
     return obj is None or obj.assignee_id == user.pk
 
 
+def can_download_attachment(user: UserLike, obj: Any = None) -> bool:
+    """TKT-05, spec 7.3 rule 5: whoever sees the ticket downloads the files of its public
+    replies; those of internal notes only the support staff (never Solicitante nor
+    Consulta). Without an attachment: whether the user reads any ticket at all."""
+    if obj is None:
+        return can_view_ticket(user)
+    if obj.message.is_internal and not can_view_internal(user, obj.ticket):
+        return False
+    return can_view_ticket(user, obj.ticket)
+
+
 def register_rules() -> None:
     register_rule(CREATE_TICKET, can_create_ticket)
     register_rule(CREATE_FOR_OTHERS, can_create_for_others)
@@ -181,3 +194,4 @@ def register_rules() -> None:
     register_rule(FORCE_PRIORITY, can_force_priority)
     register_rule(CHANGE_ANY_STATUS, can_change_any_status)
     register_rule(CHANGE_OWN_STATUS, can_change_own_status)
+    register_rule(DOWNLOAD_ATTACHMENT, can_download_attachment)

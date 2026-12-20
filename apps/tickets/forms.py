@@ -1,5 +1,5 @@
 """Forms of the new ticket screen, the ticket list, the assignment panel and the record's
-actions (TKT-01, TKT-02, TKT-03, TKT-04, TKT-06, TKT-08; spec 6.4).
+actions (TKT-01, TKT-02, TKT-03, TKT-04, TKT-05, TKT-06, TKT-08; spec 6.4).
 
 Forms only validate input; ``apps.tickets.services`` creates the ticket. The category
 cascade (servicio -> categoría -> subcategoría) is filtered by the submitted parent, so
@@ -30,6 +30,7 @@ from apps.catalog.models import (
 from apps.contracts.models import Entity
 from apps.contracts.selectors import active_entities
 from apps.staff.models import LINKABLE_ROLES, SupportGroup
+from apps.tickets.attachments import ACCEPT_ATTRIBUTE, ALLOWED_EXTENSIONS, MAX_FILES
 from apps.tickets.models import Channel, MessageKind, Ticket, TicketStatus
 from apps.tickets.selectors import (
     TicketFilters,
@@ -454,6 +455,25 @@ class EscalateForm(AssignForm):
 # --- Record actions (TKT-04, TKT-02, TKT-06) --------------------------------------------------
 
 
+class MultipleFileInput(forms.FileInput):
+    allow_multiple_selected = True
+
+
+class MultipleFileField(forms.FileField):
+    """Several files in one input (pattern of Django's documentation). Returns a list; the
+    count, sizes and types are checked by the service (TKT-05)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("widget", MultipleFileInput())
+        super().__init__(*args, **kwargs)
+
+    def clean(self, data: Any, initial: Any = None) -> list[Any]:
+        single = super().clean
+        if isinstance(data, list | tuple):
+            return [single(item, initial) for item in data]
+        return [single(data, initial)] if data else []
+
+
 class MessageForm(forms.Form):
     """TKT-04: reply box. The staff choose "Respuesta pública" or "Nota interna" (internal
     by default) and may log minutes; a Solicitante only writes public replies."""
@@ -475,6 +495,15 @@ class MessageForm(forms.Form):
         max_value=10_000,
         required=False,
         widget=forms.NumberInput(attrs={**TEXT, "inputmode": "numeric"}),
+    )
+    attachments = MultipleFileField(
+        label=_("Anexos"),
+        required=False,
+        help_text=_("Hasta %(max)d archivos, máximo 25 MB en total. Tipos permitidos: %(types)s.")
+        % {"max": MAX_FILES, "types": ", ".join(ALLOWED_EXTENSIONS)},
+        widget=MultipleFileInput(
+            attrs={**TEXT, "accept": ACCEPT_ATTRIBUTE, "aria-describedby": "id_attachments_help"}
+        ),
     )
     version = _version_field()
 

@@ -60,6 +60,7 @@ _TICKET_MODELS = (
     "tickets.ticketassignment",
     "tickets.ticketmessage",
     "tickets.ticketevent",
+    "tickets.attachment",  # TKT-05: metadata only; the content never goes through the admin
 )
 _FULL = ("add", "change", "view")
 _READ_EDIT = ("change", "view")

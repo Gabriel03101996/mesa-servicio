@@ -220,8 +220,24 @@ else:
         "OPTIONS": {"location": MEDIA_ROOT},
     }
 
+# TKT-05: ticket attachments live in their own private storage, never under MEDIA_ROOT nor
+# any URL: the only way out is the download view, after the permission check and the scan.
+ATTACHMENTS_ROOT: str = env("ATTACHMENTS_ROOT", default="/var/lib/servicedesk/attachments")
+_attachments_storage: dict[str, object]
+if STORAGE_BACKEND == "s3":
+    _attachments_storage = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {"location": "attachments", "default_acl": "private", "file_overwrite": False},
+    }
+else:
+    _attachments_storage = {
+        "BACKEND": "apps.core.storage.PrivateFileSystemStorage",
+        "OPTIONS": {"location": ATTACHMENTS_ROOT},
+    }
+
 STORAGES = {
     "default": _default_storage,
+    "attachments": _attachments_storage,
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 }
 
@@ -250,6 +266,8 @@ FIELD_ENCRYPTION_KEYS: list[str] = split_key_list(env("FIELD_ENCRYPTION_KEY"))
 BLIND_INDEX_KEY: str = env("BLIND_INDEX_KEY")
 CLAMD_HOST: str = env("CLAMD_HOST")
 CLAMD_PORT: int = env.int("CLAMD_PORT")
+# TKT-05: seconds to wait for clamd on connect and on each read; then the file is quarantined.
+CLAMD_TIMEOUT = 60
 SENTRY_DSN: str = env("SENTRY_DSN", default="")
 
 # --- Client entities (CON-01, MAIL-04) -----------------------------------------------------
