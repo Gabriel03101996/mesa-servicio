@@ -268,6 +268,8 @@ CLAMD_HOST: str = env("CLAMD_HOST")
 CLAMD_PORT: int = env.int("CLAMD_PORT")
 # TKT-05: seconds to wait for clamd on connect and on each read; then the file is quarantined.
 CLAMD_TIMEOUT = 60
+# MAIL-01: seconds to wait for the IMAP server on connect and on each later operation.
+MAILBOX_IMAP_TIMEOUT = 30
 SENTRY_DSN: str = env("SENTRY_DSN", default="")
 
 # --- Client entities (CON-01, MAIL-04) -----------------------------------------------------

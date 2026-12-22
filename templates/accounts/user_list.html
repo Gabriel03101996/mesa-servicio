@@ -2,6 +2,7 @@
 {% load i18n %}
 {% block title %}{% trans "Usuarios" %} · {{ block.super }}{% endblock %}
 {% block content %}
+{% include "components/admin_tabs.html" %}
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
   <h1 class="sd-page-title mb-0">{% trans "Usuarios" %}</h1>
   {% if can_create %}{# USR-01: only the Administrador; the Coordinador only reads (spec 3). #}

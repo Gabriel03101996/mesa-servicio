@@ -45,6 +45,7 @@ una terminal de WSL (el código dentro del sistema de archivos de WSL, no en `/m
 | `db` | postgres:16 | volumen `pgdata`, healthcheck con `pg_isready` |
 | `redis` | redis:7 | volumen `redisdata` (AOF), healthcheck con `redis-cli ping` |
 | `mailpit` | axllent/mailpit:v1.34.1 | solo desarrollo: recibe el correo saliente por SMTP en el puerto 1025 y lo muestra en <http://localhost:8025> |
+| `greenmail` | greenmail/standalone:2.1.18 | solo desarrollo: buzón de soporte de prueba (MAIL-01), IMAP sin TLS en 3143 y SMTP en 3025, solo en 127.0.0.1; guarda en memoria |
 | `clamav` | clamav/clamav:1.4 | volumen `clamdata` para las firmas; la primera vez tarda unos minutos en descargarlas |
 
 ### Correo en desarrollo
@@ -54,6 +55,45 @@ aplicación (por ejemplo, el enlace de activación de un usuario nuevo) queda en
 sale a Internet. Ábrelo en <http://localhost:8025>. Los correos los envía el `worker` de
 Celery (cola `mail`), así que debe estar arriba. La prueba e2e del flujo de activación lee
 el correo con la API de Mailpit (`docker compose run --rm web pytest -m e2e`).
+
+### Buzón de soporte en desarrollo (GreenMail)
+
+El servicio `greenmail` hace de buzón IMAP de soporte. Trae una cuenta fija: usuario
+`soporte`, clave `soporte`, correo `soporte@mesa.local`. Guarda todo en memoria, así que
+`docker compose restart greenmail` lo vacía. Mailpit sigue recibiendo el correo **saliente** de
+la aplicación; GreenMail solo simula el **entrante**.
+
+1. Aplica las migraciones y ejecuta `bootstrap` (crea la tarea periódica «Lectura del buzón de
+   soporte», cada 60 s, en la cola `mail`).
+2. Entra como Administrador a **Administración → Buzón de soporte** y guarda:
+
+   | Campo | Valor |
+   | --- | --- |
+   | Dirección del buzón | `soporte@mesa.local` |
+   | Servidor IMAP | `greenmail` |
+   | Puerto | `3143` |
+   | Usuario / Contraseña de aplicación | `soporte` / `soporte` |
+   | Carpeta de entrada / de procesados | `INBOX` / `Procesados` |
+   | Usar TLS | **desmarcado** (GreenMail no tiene TLS; solo se permite con `DEBUG=True`) |
+
+   «Probar conexión» inicia sesión y cuenta los mensajes de `INBOX` sin leerlos.
+3. Envía un correo de prueba y léelo sin esperar a beat:
+
+   ```bash
+   docker compose run --rm web python manage.py send_test_email \
+       --from ana@entidad.gov.co --subject "No funciona la impresora" --body "Hola"
+   docker compose run --rm web python manage.py poll_mailbox
+   ```
+
+   El correo queda registrado como pendiente (con su `.eml` en el almacenamiento privado) y se
+   mueve a `Procesados`. Con `worker` y `beat` arriba la lectura ocurre sola cada minuto.
+
+`send_test_email` solo funciona con `DEBUG=True` y envía directo al SMTP de GreenMail
+(`--host`/`--port` lo cambian; `--to` toma por defecto la dirección del buzón activo). Para
+revisar el buzón con un cliente de correo: IMAP `localhost:3143`, sin TLS.
+
+En producción el buzón usa IMAPS (puerto 993) con verificación de certificado y una
+contraseña de aplicación dedicada; la contraseña se guarda cifrada y nunca se vuelve a mostrar.
 
 ### Carga inicial
 
@@ -81,6 +121,9 @@ docker compose run --rm web python manage.py axes_reset_username <correo>
 # borra la verificación en dos pasos (MFA) de un usuario; ver «MFA de emergencia» (USR-04)
 docker compose run --rm web python manage.py reset_mfa <correo>
 docker compose run --rm web pytest        # pruebas (PostgreSQL real)
+docker compose run --rm web python manage.py poll_mailbox  # lee el buzón una vez (MAIL-01)
+# prueba de integración contra GreenMail (docker compose up -d greenmail)
+docker compose run --rm web pytest -m greenmail --no-cov
 docker compose run --rm web ruff check .  # lint
 docker compose run --rm web ruff format --check .
 docker compose run --rm web mypy          # tipos

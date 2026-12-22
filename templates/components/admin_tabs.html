@@ -1,0 +1,9 @@
+{% load i18n navigation %}{% comment %}Tabs of the Administración section; entries and roles come from apps/core/navigation.py (ADMIN_TABS).{% endcomment %}{% admin_tabs as tabs %}{% if tabs|length > 1 %}
+<nav aria-label="{% trans 'Secciones de Administración' %}" class="mb-3">
+  <ul class="nav nav-tabs">
+    {% with current=request.resolver_match.view_name %}{% for tab in tabs %}
+    <li class="nav-item"><a class="nav-link{% if current == tab.url_name %} active{% endif %}" href="{% url tab.url_name %}"{% if current == tab.url_name %} aria-current="page"{% endif %}>{{ tab.label }}</a></li>
+    {% endfor %}{% endwith %}
+  </ul>
+</nav>
+{% endif %}

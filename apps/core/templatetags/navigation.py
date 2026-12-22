@@ -17,5 +17,10 @@ def nav_items(context: dict[str, Any]) -> list[navigation.NavItem]:
 
 
 @register.simple_tag(takes_context=True)
+def admin_tabs(context: dict[str, Any]) -> list[navigation.NavItem]:
+    return navigation.visible_admin_tabs(context.get("user"))
+
+
+@register.simple_tag(takes_context=True)
 def can_create_ticket(context: dict[str, Any]) -> bool:
     return navigation.can_create_ticket(context.get("user"))

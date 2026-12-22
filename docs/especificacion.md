@@ -477,7 +477,7 @@ Cada correo se procesa una sola vez gracias al Message-ID único, y cada paso es
 
 ### 9.1 Conexión al buzón
 
-El buzón de soporte es **IMAP**, confirmado como única opción. La conexión usa TLS en el puerto 993 (IMAPS) con la librería imap-tools. La autenticación es OAuth2 si el servidor lo soporta; si no, una contraseña de aplicación dedicada a este buzón, nunca la de una persona. Se leen los mensajes no leídos de la carpeta configurada (por defecto INBOX) y, una vez registrados, se mueven a la carpeta Procesados. El correo saliente usa SMTP con la misma cuenta, con STARTTLS en el puerto 587 o TLS en el 465.
+El buzón de soporte es **IMAP**, confirmado como única opción. La conexión usa TLS en el puerto 993 (IMAPS) con la librería imap-tools. La autenticación es OAuth2 si el servidor lo soporta; si no, una contraseña de aplicación dedicada a este buzón, nunca la de una persona. Se leen todos los mensajes que estén en la carpeta configurada (por defecto INBOX), leídos o no, sin marcarlos como leídos al descargarlos (BODY.PEEK); una vez registrados, se mueven a la carpeta Procesados. Así, un correo que alguien abrió en un cliente de correo antes de la lectura no se queda sin procesar, y nada se procesa dos veces. El correo saliente usa SMTP con la misma cuenta, con STARTTLS en el puerto 587 o TLS en el 465.
 
 Credenciales cifradas en Mailbox.credentials. Si una lectura falla tres veces seguidas, se registra en last\_error, se notifica al Administrador y el estado aparece en rojo en Administración → Buzones.
 

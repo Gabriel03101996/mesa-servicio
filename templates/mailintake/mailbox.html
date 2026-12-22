@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Buzón de soporte" %} · {{ block.super }}{% endblock %}
+{% block content %}
+{% include "components/admin_tabs.html" %}
+<h1 class="sd-page-title mb-3">{% trans "Buzón de soporte" %}</h1>
+
+{# MAIL-01, spec 9.1: state of the readings; red after three failures in a row. #}
+{% include "mailintake/_status.html" %}
+
+{% if can_manage %}
+{# MAIL-01: only the Administrador. The password is write-only: the field never shows it. #}
+<form method="post" novalidate class="sd-form-narrow" id="form-buzon">
+  {% csrf_token %}
+  {% for error in form.non_field_errors %}
+    {% include "components/message.html" with level="error" text=error only %}
+  {% endfor %}
+  {% include "accounts/_field.html" with field=form.address %}
+  {% include "accounts/_field.html" with field=form.host %}
+  {% include "accounts/_field.html" with field=form.port %}
+  {% include "accounts/_field.html" with field=form.username %}
+  {% include "accounts/_field.html" with field=form.password %}
+  {% include "accounts/_field.html" with field=form.folder %}
+  {% include "accounts/_field.html" with field=form.processed_folder %}
+  {% include "accounts/_field.html" with field=form.default_ticket_type %}
+  {% for field in form %}{% if field.name == "use_tls" or field.name == "is_active" %}
+  <div class="form-check mb-3">
+    {{ field }}
+    <label class="form-check-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+    {% for error in field.errors %}<div class="text-danger small mt-1"><i class="bi bi-exclamation-circle" aria-hidden="true"></i> {{ error }}</div>{% endfor %}
+  </div>
+  {% endif %}{% endfor %}
+
+  <div class="d-flex flex-wrap gap-2 mb-3">
+    {% trans "Guardar" as submit_label %}
+    {% include "components/button.html" with label=submit_label icon="check-lg" only %}
+    {# htmx: tests the typed data without saving it; the result replaces #resultado-conexion. #}
+    <button type="button" class="btn btn-outline-secondary d-inline-flex align-items-center gap-2"
+            hx-post="{% url 'mailintake:mailbox_test' %}" hx-include="#form-buzon"
+            hx-target="#resultado-conexion" hx-swap="innerHTML">
+      <i class="bi bi-plug" aria-hidden="true"></i><span>{% trans "Probar conexión" %}</span>
+      <span class="htmx-indicator spinner-border spinner-border-sm" aria-hidden="true"></span><span class="htmx-indicator visually-hidden">{% trans "Procesando…" %}</span>
+    </button>
+  </div>
+  <div id="resultado-conexion" aria-live="polite"></div>
+</form>
+{% elif mailbox %}
+{# Coordinador (spec 3: L): the configuration without credentials. #}
+<section class="card mb-3" aria-labelledby="titulo-config">
+  <div class="card-body">
+    <h2 class="sd-block-title" id="titulo-config">{% trans "Configuración" %}</h2>
+    <dl class="row mb-0">
+      <dt class="col-sm-4">{% trans "Dirección" %}</dt><dd class="col-sm-8">{{ mailbox.address }}</dd>
+      <dt class="col-sm-4">{% trans "Servidor" %}</dt><dd class="col-sm-8">{{ mailbox.host }}:{{ mailbox.port }}{% if mailbox.use_tls %} · TLS{% else %} · {% trans "sin TLS" %}{% endif %}</dd>
+      <dt class="col-sm-4">{% trans "Carpetas" %}</dt><dd class="col-sm-8">{{ mailbox.folder }} → {{ mailbox.processed_folder }}</dd>
+      <dt class="col-sm-4">{% trans "Tipo de ticket por defecto" %}</dt><dd class="col-sm-8">{{ mailbox.default_ticket_type }}</dd>
+      <dt class="col-sm-4">{% trans "Estado" %}</dt><dd class="col-sm-8">{% if mailbox.is_active %}{% trans "Activo" %}{% else %}{% trans "Inactivo" %}{% endif %}</dd>
+    </dl>
+  </div>
+</section>
+{% else %}
+{% trans "Todavía no hay un buzón de soporte configurado." as empty_text %}
+{% include "components/message.html" with level="info" text=empty_text only %}
+{% endif %}
+{% endblock %}

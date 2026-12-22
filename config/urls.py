@@ -35,6 +35,8 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("ingresar/mfa/codigos-respaldo/", mfa_backup_codes, name="mfa_backup_codes"),
     path("ingresar/mfa/verificar/", mfa_verify, name="mfa_verify"),
     path("administracion/", include("apps.accounts.urls")),
+    # MAIL-01: the support mailbox (Administración → Buzón de soporte).
+    path("administracion/buzon/", include("apps.mailintake.urls")),
     # PER-01, PER-03, PER-05: staff directory and records.
     path("personal/", include("apps.staff.urls")),
     # TKT-01, TKT-02: new ticket and ticket record.

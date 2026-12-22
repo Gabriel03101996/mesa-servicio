@@ -80,6 +80,7 @@ SECTIONS = {
     "Plantillas de correo de avisos",  # NOT-01, registered through apps.core.bootstrap
     "Tareas periódicas de SLA",  # SLA-01, registered through apps.core.bootstrap
     "Reanálisis antivirus de anexos",  # TKT-05, registered through apps.core.bootstrap
+    "Lectura del buzón de soporte",  # MAIL-01, registered through apps.core.bootstrap
 }
 SECTION_LINE = re.compile(
     r"^(?P<name>[^:]+): (?P<counts>\d+ (?:creados|se crearían), \d+ ya existían)"
@@ -139,13 +140,14 @@ def test_cfg02_empty_database_ends_complete() -> None:
         "ClosureCode": 6,
         "TicketType": 3,
         "NumberingPolicy": 1,
-        # holidays; SLA-01: check_sla and auto_close_resolved; TKT-05: rescan_attachments
-        "PeriodicTask": 4,
+        # holidays; SLA-01: check_sla and auto_close_resolved; TKT-05: rescan_attachments;
+        # MAIL-01: poll_mailbox
+        "PeriodicTask": 5,
         "CrontabSchedule": 1,
-        "EmailTemplate": 10,  # NOT-01: one per notification event
+        "EmailTemplate": 11,  # NOT-01: one per notification event
     }
     assert "Roles: 5 creados, 0 ya existían" in out
-    assert "Plantillas de correo de avisos: 10 creados, 0 ya existían" in out
+    assert "Plantillas de correo de avisos: 11 creados, 0 ya existían" in out
     assert f"Festivos 2026-2027: {official} creados, 0 ya existían" in out
 
 

@@ -271,6 +271,10 @@ holidays==0.109 \
     --hash=sha256:7d39c910167116d41fa6aae18d5e72b4541700cdd37743d799c83db3419201b0 \
     --hash=sha256:b1ebc71e8fdb62c7cbf043f781f19e2ea1c69c02ecff5c13dcfda4ebd1d3bb69
     # via -r requirements/base.in
+imap-tools==1.17.2 \
+    --hash=sha256:579d7d69a7ce0a857da5d37e9836bffb403a86b919d94afce6f6ff4ef42d10a4 \
+    --hash=sha256:5f9e84cec5e6d12facd04402c4d21890125bc3fb44610c8a968a3b8f028cf3e7
+    # via -r requirements/base.in
 jmespath==1.1.0 \
     --hash=sha256:472c87d80f36026ae83c6ddd0f1d05d4e510134ed462851fd5f754c8c3cbb88d \
     --hash=sha256:a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64

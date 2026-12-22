@@ -49,6 +49,12 @@ MENU: tuple[NavItem, ...] = (
     NavItem("admin", _("Administración"), "accounts:user_list", (ADMIN, COORD)),
 )
 
+# Tabs of the Administración section, in this order (spec 6.2, 9.1 "Administración → Buzones").
+ADMIN_TABS: tuple[NavItem, ...] = (
+    NavItem("users", _("Usuarios"), "accounts:user_list", (ADMIN, COORD)),
+    NavItem("mailbox", _("Buzón de soporte"), "mailintake:mailbox", (ADMIN, COORD)),  # MAIL-01
+)
+
 # Action of the rule registered by apps.tickets (core cannot import it, 7.3 rule 4).
 CREATE_TICKET_ACTION = "tickets.create_ticket"
 
@@ -67,6 +73,13 @@ def visible_items(user: UserLike) -> list[NavItem]:
     if not has_role(user, *ALL_ROLES):
         return [item for item in MENU if item.key in ROLELESS_KEYS]
     return [item for item in MENU if has_role(user, *item.roles)]
+
+
+def visible_admin_tabs(user: UserLike) -> list[NavItem]:
+    """Tabs of Administración that ``user`` may see. Anonymous, inactive or roleless: none."""
+    if is_active_superuser(user):
+        return list(ADMIN_TABS)
+    return [item for item in ADMIN_TABS if has_role(user, *item.roles)]
 
 
 def can_create_ticket(user: UserLike) -> bool:

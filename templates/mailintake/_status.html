@@ -1,0 +1,19 @@
+{% load i18n %}{% if mailbox %}
+<section class="card mb-3{% if in_alert %} border-danger{% endif %}" aria-labelledby="titulo-estado" data-mailbox-status="{% if in_alert %}alert{% else %}ok{% endif %}">
+  <div class="card-body">
+    <h2 class="sd-block-title{% if in_alert %} text-danger{% endif %}" id="titulo-estado">
+      {% if in_alert %}<i class="bi bi-x-circle-fill" aria-hidden="true"></i> {% trans "Estado de la lectura: con fallos" %}{% else %}{% trans "Estado de la lectura" %}{% endif %}
+    </h2>
+    <dl class="row mb-0">
+      <dt class="col-sm-4">{% trans "Última lectura" %}</dt>
+      <dd class="col-sm-8">{{ mailbox.last_polled_at|date:"d/m/Y H:i"|default:_("Nunca") }}</dd>
+      <dt class="col-sm-4">{% trans "Último éxito" %}</dt>
+      <dd class="col-sm-8">{{ mailbox.last_success_at|date:"d/m/Y H:i"|default:_("Nunca") }}</dd>
+      <dt class="col-sm-4">{% trans "Último error" %}</dt>
+      <dd class="col-sm-8{% if mailbox.last_error %} text-danger{% endif %}">{{ mailbox.last_error|default:_("Sin errores desde el último éxito") }}</dd>
+      <dt class="col-sm-4">{% trans "Fallos seguidos" %}</dt>
+      <dd class="col-sm-8{% if in_alert %} text-danger fw-semibold{% endif %}">{{ mailbox.consecutive_failures }}</dd>
+    </dl>
+  </div>
+</section>
+{% endif %}

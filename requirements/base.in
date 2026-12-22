@@ -16,3 +16,4 @@ django-otp>=1.6,<2  # USR-04: MFA TOTP y códigos de respaldo
 segno>=1.6,<2  # USR-04: QR del enrolamiento MFA en SVG, sin JavaScript
 cryptography>=46,<52  # PER-01, spec 8.1: Fernet/MultiFernet para datos sensibles en reposo
 python-magic>=0.4.27,<0.5  # TKT-05: tipo real de los anexos por contenido (usa libmagic1)
+imap-tools>=1.17,<2  # MAIL-01: lectura IMAP sobre TLS (spec 7.1, 9.1)

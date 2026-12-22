@@ -1,9 +1,9 @@
-"""Core write services (spec 7.3 rule 2): role groups, notifications (NOT-01, 10.4) and
-their mail templates (spec 9.3)."""
+"""Core write services (spec 7.3 rule 2): role groups, notifications (NOT-01, 10.4), their
+mail templates (spec 9.3) and the beat entries of periodic tasks (spec 10.2)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Protocol
@@ -12,6 +12,7 @@ from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
 from django.utils import timezone
+from django_celery_beat.models import IntervalSchedule, PeriodicTask
 
 from apps.core.models import EmailTemplate, Notification, NotificationEvent
 from apps.core.notifications import EVENTS, plain_context, render_title
@@ -172,5 +173,19 @@ def ensure_notification_templates() -> BootstrapResult:
             body_text=str(definition.body_text).strip(),
             body_html=str(definition.body_html).strip(),
         )
+        result.created += 1
+    return result
+
+
+def ensure_interval_tasks(specs: Sequence[tuple[str, str, int, str]]) -> BootstrapResult:
+    """Create the missing beat entries of ``specs`` (name, task, every, period) by name;
+    never change an existing entry (an administrator may have adjusted it). Spec 10.2."""
+    result = BootstrapResult()
+    for name, task, every, period in specs:
+        if PeriodicTask.objects.filter(name=name).exists():
+            result.existing += 1
+            continue
+        interval, _created = IntervalSchedule.objects.get_or_create(every=every, period=period)
+        PeriodicTask.objects.create(name=name, task=task, interval=interval)
         result.created += 1
     return result

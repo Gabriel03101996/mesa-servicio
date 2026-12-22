@@ -40,14 +40,17 @@ python_files = ["test_*.py"]
 # --ds: the settings always come from config.settings.test. pytest-django gives the command
 #   line (addopts included) priority over DJANGO_SETTINGS_MODULE, which the web container
 #   sets to config.settings.dev through .env; an ini key would lose to that variable.
-# -m "not e2e and not clamav": plain "pytest" deselects the e2e tests (tests/e2e), so they
-#   never count for coverage, and the integration tests against the real ClamAV container.
+# -m "not e2e and not clamav and not greenmail": plain "pytest" deselects the e2e tests
+#   (tests/e2e), so they never count for coverage, and the integration tests against the real
+#   ClamAV and GreenMail containers.
 #   "pytest -m e2e" overrides it and runs only them; the root conftest.py then turns coverage
-#   off for that run. "pytest -m clamav --no-cov" runs the ClamAV ones (TKT-05).
-addopts = '--ds=config.settings.test --strict-markers -m "not e2e and not clamav" --cov=apps --cov-report=term-missing:skip-covered'
+#   off for that run. "pytest -m clamav --no-cov" runs the ClamAV ones (TKT-05), and
+#   "pytest -m greenmail --no-cov" the GreenMail ones (MAIL-01).
+addopts = '--ds=config.settings.test --strict-markers -m "not e2e and not clamav and not greenmail" --cov=apps --cov-report=term-missing:skip-covered'
 markers = [
     "e2e: end-to-end test with Playwright and live_server (spec 13.1); run: pytest -m e2e",
     "clamav: integration test against the real ClamAV container (TKT-05); run: pytest -m clamav --no-cov",
+    "greenmail: integration test against the GreenMail container (MAIL-01); run: pytest -m greenmail --no-cov",
 ]
 
 [tool.coverage.run]

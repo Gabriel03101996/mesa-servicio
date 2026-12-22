@@ -23,7 +23,7 @@ from django.http import Http404, HttpRequest
 from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
-from django_celery_beat.models import IntervalSchedule, PeriodicTask
+from django_celery_beat.models import IntervalSchedule
 
 from apps.accounts.models import Contact, User
 from apps.accounts.services import create_contact, get_or_create_own_contact
@@ -49,7 +49,7 @@ from apps.core.exceptions import BusinessRuleViolation
 from apps.core.locks import redis_lock
 from apps.core.models import AuditAction
 from apps.core.permissions import Role, can, ensure_can, has_role, is_active_superuser
-from apps.core.services import BootstrapResult
+from apps.core.services import BootstrapResult, ensure_interval_tasks
 from apps.staff.models import SupportGroup
 from apps.staff.selectors import get_default_group
 from apps.tickets.attachments import ValidatedUpload, validate_uploads
@@ -1467,27 +1467,13 @@ SLA_PERIODIC_TASKS: tuple[tuple[str, str, int, str], ...] = (
 )
 
 
-def _ensure_interval_tasks(specs: Sequence[tuple[str, str, int, str]]) -> BootstrapResult:
-    """Create the missing beat entries of ``specs`` by name; never change an existing entry
-    (an administrator may have adjusted it)."""
-    result = BootstrapResult()
-    for name, task, every, period in specs:
-        if PeriodicTask.objects.filter(name=name).exists():
-            result.existing += 1
-            continue
-        interval, _created = IntervalSchedule.objects.get_or_create(every=every, period=period)
-        PeriodicTask.objects.create(name=name, task=task, interval=interval)
-        result.created += 1
-    return result
-
-
 @transaction.atomic
 def ensure_sla_periodic_tasks() -> BootstrapResult:
     """Beat entries of ``check_sla`` (every 60 s) and ``auto_close_resolved`` (every hour).
 
     Bootstrap step (spec 10.2, 14.3): creates only the missing ones.
     """
-    return _ensure_interval_tasks(SLA_PERIODIC_TASKS)
+    return ensure_interval_tasks(SLA_PERIODIC_TASKS)
 
 
 # --- Antivirus scan and download of attachments (TKT-05; spec 12.2, 12.5) --------------------
@@ -1506,7 +1492,7 @@ RESCAN_BATCH = 200
 @transaction.atomic
 def ensure_attachment_periodic_tasks() -> BootstrapResult:
     """Beat entry of ``rescan_attachments`` (every 5 min); bootstrap step (spec 10.2, 12.2)."""
-    return _ensure_interval_tasks(ATTACHMENT_PERIODIC_TASKS)
+    return ensure_interval_tasks(ATTACHMENT_PERIODIC_TASKS)
 
 
 def _blocked_note_body(attachment: Attachment) -> str:

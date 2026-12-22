@@ -171,6 +171,7 @@ class NotificationEvent(models.TextChoices):
     USER_DEACTIVATED = "user_deactivated", _("Usuario desactivado")
     SLA_WARNING = "sla_warning", _("SLA al 75 %")
     SLA_BREACHED = "sla_breached", _("SLA incumplido")
+    MAILBOX_POLL_FAILED = "mailbox_poll_failed", _("Fallo de lectura de buzón")  # MAIL-01
 
 
 class Notification(models.Model):

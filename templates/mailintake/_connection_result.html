@@ -1,0 +1,14 @@
+{% load i18n %}{# MAIL-01 "Probar conexión": the error text is already safe (never credentials nor server answers). #}{% if not form_valid %}
+{% trans "Revise los datos del formulario antes de probar la conexión." as invalid_text %}
+{% include "components/message.html" with level="warning" text=invalid_text only %}
+{% elif check.ok %}
+{% blocktrans count count=check.messages asvar ok_text %}Conexión correcta: {{ count }} mensaje en «{{ folder }}».{% plural %}Conexión correcta: {{ count }} mensajes en «{{ folder }}».{% endblocktrans %}
+{% include "components/message.html" with level="success" text=ok_text only %}
+{% if not check.processed_folder_exists %}
+{% blocktrans asvar missing_text %}La carpeta «{{ processed_folder }}» no existe; se creará en la primera lectura.{% endblocktrans %}
+{% include "components/message.html" with level="info" text=missing_text only %}
+{% endif %}
+{% else %}
+{% blocktrans with error=check.error asvar error_text %}No se pudo conectar: {{ error }}{% endblocktrans %}
+{% include "components/message.html" with level="error" text=error_text only %}
+{% endif %}

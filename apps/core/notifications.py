@@ -10,7 +10,8 @@ only with dictionaries of plain text (spec 9.3 "variables limitadas"): an edited
 neither include files nor reach model attributes. The variables are ``titulo``, ``enlace``,
 ``destinatario.nombre`` and what the caller of ``notify`` puts in ``context``:
 ``ticket.number``, ``ticket.subject``, ``ticket.priority``, ``solicitante.nombre``,
-``grupo.nombre``, ``usuario.nombre`` and ``sla.meta`` ("primera respuesta" or "resolución").
+``grupo.nombre``, ``usuario.nombre``, ``sla.meta`` ("primera respuesta" or "resolución") and
+``buzon.direccion``, ``buzon.fallos`` and ``buzon.error`` (MAIL-01).
 """
 
 from __future__ import annotations
@@ -136,6 +137,13 @@ EVENTS: dict[str, EventDefinition] = {
     E.SLA_BREACHED: _definition(
         _("Aviso: SLA incumplido"),
         _("El ticket {{ ticket.number }} incumplió su SLA de {{ sla.meta }}"),
+    ),
+    E.MAILBOX_POLL_FAILED: _definition(
+        _("Aviso: fallo de lectura del buzón"),
+        _(
+            "La lectura del buzón {{ buzon.direccion }} falló {{ buzon.fallos }} veces "
+            "seguidas: {{ buzon.error }}"
+        ),
     ),
 }
 

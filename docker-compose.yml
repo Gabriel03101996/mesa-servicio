@@ -21,6 +21,8 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
+      greenmail:  # MAIL-01: buzón de soporte de desarrollo
+        condition: service_started
 
   # Un worker escucha las tres colas (en producción hay uno por cola, spec 14.1).
   worker:
@@ -39,6 +41,8 @@ services:
       redis:
         condition: service_healthy
       mailpit:
+        condition: service_started
+      greenmail:  # MAIL-01: buzón de soporte de desarrollo
         condition: service_started
       # TKT-05: sin ClamAV los anexos quedan en cuarentena (spec 12.2); no espera a que esté
       # sano porque la primera descarga de firmas tarda varios minutos.
@@ -94,6 +98,22 @@ services:
     ports:
       - "8025:8025"  # interfaz web y API
       - "1025:1025"  # SMTP sin autenticación ni TLS
+
+  # Solo desarrollo (MAIL-01): servidor IMAP y SMTP de pruebas que hace de buzón de soporte.
+  # Guarda en memoria: se vacía al reiniciar. Cuenta: usuario "soporte", clave "soporte",
+  # correo soporte@mesa.local. IMAP sin TLS en 3143 (la aplicación lo permite solo con
+  # DEBUG=True) y SMTP en 3025. El correo SALIENTE de la aplicación sigue yendo a mailpit.
+  greenmail:
+    image: greenmail/standalone:2.1.18
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.smtp
+        -Dgreenmail.setup.test.imap
+        -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.users=soporte:soporte@mesa.local
+    ports:
+      - "127.0.0.1:3143:3143"  # IMAP (para revisarlo con un cliente de correo)
+      - "127.0.0.1:3025:3025"  # SMTP
 
   clamav:
     image: clamav/clamav:1.4
