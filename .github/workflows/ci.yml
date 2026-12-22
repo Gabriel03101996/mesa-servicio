@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
@@ -56,7 +56,7 @@ jobs:
       SECRET_KEY: ci-only-not-a-secret-key-0123456789-0123456789-0123456789
       DATABASE_URL: postgres://servicedesk:ci@localhost:5432/servicedesk
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
@@ -124,7 +124,7 @@ jobs:
       CLAMD_HOST: localhost
       CLAMD_PORT: "3310"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
@@ -157,7 +157,7 @@ jobs:
     env:
       PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
 
@@ -281,7 +281,7 @@ jobs:
       CLAMD_PORT: "3310"
       E2E_MAILPIT_HOST: localhost  # en docker compose es "mailpit"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
