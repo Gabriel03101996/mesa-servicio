@@ -20,8 +20,8 @@ from apps.core.permissions import can, ensure_can, permission_required
 from apps.mailintake.forms import MailboxForm
 from apps.mailintake.models import Mailbox
 from apps.mailintake.rules import MANAGE_MAILBOX, VIEW_MAILBOX
-from apps.mailintake.selectors import get_mailbox
-from apps.mailintake.services import FAILURES_BEFORE_ALERT, check_connection, save_mailbox
+from apps.mailintake.selectors import FAILURES_BEFORE_ALERT, get_mailbox
+from apps.mailintake.services import check_connection, save_mailbox
 
 
 def _context(

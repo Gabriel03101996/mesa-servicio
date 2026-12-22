@@ -1,4 +1,5 @@
-"""Core views: component catalog (FND-06) and the notifications of the bell (NOT-01).
+"""Core views: component catalog (FND-06), the notifications of the bell (NOT-01) and the home
+page of Administración.
 
 Spec 7.3 rule 1: validate, call a selector or service, render. Every notification view works
 only on the user's own notifications (``apps.core.selectors``): another person's id is 404.
@@ -11,8 +12,10 @@ from django.core.paginator import Paginator
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
+from apps.core.admin_home import VIEW_ADMIN_HOME, visible_sections
 from apps.core.notifications import VIEW_NOTIFICATIONS
 from apps.core.permissions import permission_required
 from apps.core.selectors import latest_notifications, unread_count, user_notifications
@@ -26,6 +29,15 @@ CHANGED_EVENT = "notifications-changed"
 def component_catalog(request: HttpRequest) -> HttpResponse:
     """Catalog of UI components (FND-06). Registered only when DEBUG=True (config/urls.py)."""
     return render(request, "core/component_catalog.html")
+
+
+@never_cache
+@login_required
+@permission_required(VIEW_ADMIN_HOME)
+@require_GET
+def admin_home(request: HttpRequest) -> HttpResponse:
+    """Home page of Administración: one card per section the user may use (spec 3, 6.2)."""
+    return render(request, "core/admin_home.html", {"sections": visible_sections(request.user)})
 
 
 def _is_htmx(request: HttpRequest) -> bool:

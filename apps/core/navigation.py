@@ -46,7 +46,7 @@ MENU: tuple[NavItem, ...] = (
     NavItem("contracts", _("Contratos"), None, (ADMIN, COORD, AGENT, VIEWER)),
     NavItem("staff", _("Personal"), "staff:member_list", (ADMIN, COORD, AGENT)),
     NavItem("reports", _("Reportes"), None, (ADMIN, COORD, AGENT, VIEWER)),
-    NavItem("admin", _("Administración"), "accounts:user_list", (ADMIN, COORD)),
+    NavItem("admin", _("Administración"), "admin_home", (ADMIN, COORD)),
 )
 
 # Tabs of the Administración section, in this order (spec 6.2, 9.1 "Administración → Buzones").

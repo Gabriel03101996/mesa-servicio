@@ -42,7 +42,11 @@ from apps.mailintake.imap import (
     safe_error_message,
 )
 from apps.mailintake.models import HEADER_MAX_LENGTH, InboundEmail, Mailbox
-from apps.mailintake.selectors import get_active_mailbox, mailbox_alert_recipients
+from apps.mailintake.selectors import (
+    FAILURES_BEFORE_ALERT,
+    get_active_mailbox,
+    mailbox_alert_recipients,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +54,6 @@ ClientFactory = Callable[[ImapConfig], ImapClient]
 
 POLL_BATCH_SIZE = 25
 POLL_MAX_PER_RUN = 200
-# Spec 9.1: the Administradores are told on the third failed reading in a row.
-FAILURES_BEFORE_ALERT = 3
 POLL_LOCK_NAME = "poll_mailbox"
 MISSING_ID_DOMAIN = "mesa-servicio.invalid"
 

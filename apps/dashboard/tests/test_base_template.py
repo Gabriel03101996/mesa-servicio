@@ -135,7 +135,7 @@ def test_fnd06_sidebar_lists_eight_entries_in_order(logged_client: Client) -> No
     assert page.disabled_nav_entries == ["Tareas", "Agenda", "Contratos", "Reportes"]
     assert body.count('href="#" aria-disabled="true"') == len(page.disabled_nav_entries)
     assert 'href="/personal/">Personal</a>' in body
-    assert 'href="/administracion/usuarios/">Administración</a>' in body
+    assert 'href="/administracion/">Administración</a>' in body
 
 
 def test_fnd06_htmx_config_swaps_422_and_503_and_sends_csrf(logged_client: Client) -> None:

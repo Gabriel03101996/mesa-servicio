@@ -118,10 +118,14 @@ def test_usr06_inactive_admin_cannot_list_users() -> None:
     assert can(UserFactory.create(role=Role.ADMINISTRADOR, is_active=False), LIST_USERS) is False
 
 
-def test_usr06_url_is_the_administration_menu_entry(admin_client: Client) -> None:
+def test_usr06_list_is_reached_from_administration(admin_client: Client) -> None:
+    """The menu entry leads to the Administración home page, whose "Usuarios" card and tab
+    lead here."""
     html = admin_client.get(URL).content.decode()
     assert reverse("accounts:user_list") == URL
-    assert f'href="{URL}" aria-current="page">Administración</a>' in html
+    assert 'href="/administracion/">Administración</a>' in html
+    assert f'href="{URL}" aria-current="page">Usuarios</a>' in html
+    assert f'href="{URL}"' in admin_client.get("/administracion/").content.decode()
 
 
 # --- Search ------------------------------------------------------------------------------
