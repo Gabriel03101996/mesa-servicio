@@ -1,0 +1,6 @@
+From: esto no es un remitente
+Subject: Texto-secreto del asunto
+Message-ID: <malo@desconocido.example>
+Content-Type: multipart/mixed; boundary="nunca-aparece"
+
+Cuerpo-secreto sin partes

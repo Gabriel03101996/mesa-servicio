@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -17,6 +18,7 @@ from apps.core.models import AuditAction, AuditEvent
 from apps.core.permissions import Role
 from apps.staff.tests.factories import CategoryRoutingFactory, SupportGroupFactory
 from apps.tickets.models import Channel, TicketStatus
+from apps.tickets.services import create_ticket
 from apps.tickets.tests.factories import TicketWorld, user_with_role
 
 BOGOTA = ZoneInfo("America/Bogota")
@@ -131,6 +133,23 @@ def test_tkt01_phone_channel_is_accepted(world: TicketWorld) -> None:
 def test_tkt01_email_channel_is_rejected(world: TicketWorld) -> None:
     with pytest.raises(BusinessRuleViolation):
         world.new_ticket(channel=Channel.EMAIL)
+
+
+def test_mail02_only_the_system_uses_the_email_channel(world: TicketWorld) -> None:
+    data: dict[str, Any] = {
+        "ticket_type": TicketType.objects.get(prefix="INC"),
+        "subject": "Correo",
+        "description": "Texto",
+        "requester": world.requester,
+        "impact": Impact.MEDIUM,
+        "urgency": Urgency.MEDIUM,
+        "channel": Channel.EMAIL,
+    }
+    ticket = create_ticket(**data, by=None)
+    assert ticket.channel == Channel.EMAIL and ticket.created_by is None
+    with pytest.raises(BusinessRuleViolation) as error:
+        create_ticket(**data, by=world.agent)
+    assert error.value.code == "channel_not_manual"
 
 
 def test_tkt01_inactive_type_or_category_is_rejected(world: TicketWorld) -> None:

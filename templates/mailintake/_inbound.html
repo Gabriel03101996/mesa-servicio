@@ -1,0 +1,40 @@
+{% load i18n %}{# MAIL-02: only date, sender, attempts and reason; never the subject nor the body of an email. #}{% if inbound %}
+<section class="card mb-3{% if inbound.failed %} border-danger{% endif %}" aria-labelledby="titulo-correos" data-inbound-failed="{{ inbound.failed }}">
+  <div class="card-body">
+    <h2 class="sd-block-title" id="titulo-correos">{% trans "Correos recibidos" %}</h2>
+    <dl class="row mb-0">
+      <dt class="col-sm-4">{% trans "Pendientes de procesar" %}</dt>
+      <dd class="col-sm-8">{{ inbound.pending }}</dd>
+      <dt class="col-sm-4">{% trans "Respuestas en espera" %}</dt>
+      <dd class="col-sm-8">{{ inbound.replies }}</dd>
+      <dt class="col-sm-4">{% trans "Con error" %}</dt>
+      <dd class="col-sm-8{% if inbound.failed %} text-danger fw-semibold{% endif %}">{{ inbound.failed }}</dd>
+    </dl>
+    {% if inbound.failures %}
+    <div class="table-responsive mt-3">
+      <table class="table table-sm align-middle mb-0">
+        <caption>{% trans "Últimos correos que no se pudieron convertir en ticket" %}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{% trans "Recibido" %}</th>
+            <th scope="col">{% trans "Remitente" %}</th>
+            <th scope="col">{% trans "Intentos" %}</th>
+            <th scope="col">{% trans "Motivo" %}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for email in inbound.failures %}
+          <tr>
+            <td class="text-nowrap">{{ email.received_at|date:"d/m/Y H:i" }}</td>
+            <td style="overflow-wrap:anywhere">{{ email.from_address|default:"—" }}</td>
+            <td>{{ email.attempts }}</td>
+            <td>{{ email.reason }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endif %}

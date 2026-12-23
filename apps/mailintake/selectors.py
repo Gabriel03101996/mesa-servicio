@@ -1,10 +1,11 @@
-"""Read queries of the support mailbox (MAIL-01)."""
+"""Read queries of the support mailbox and its inbound emails (MAIL-01, MAIL-02)."""
 
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import dataclass
 
-from django.db.models import QuerySet
+from django.db.models import Count, Q, QuerySet
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
@@ -13,10 +14,11 @@ from django.utils.translation import gettext_lazy
 from apps.accounts.models import User
 from apps.core.admin_home import SectionStatus
 from apps.core.permissions import Role
-from apps.mailintake.models import Mailbox
+from apps.mailintake.models import InboundEmail, InboundStatus, Mailbox
 
 # Spec 9.1: the state turns red on the third failed reading in a row.
 FAILURES_BEFORE_ALERT = 3
+FAILED_INBOUND_LIMIT = 20
 
 
 def get_mailbox() -> Mailbox | None:
@@ -34,6 +36,34 @@ def get_active_mailbox() -> Mailbox | None:
 def mailbox_alert_recipients() -> QuerySet[User]:
     """Spec 10.4 "Fallo de lectura de buzón": the active Administradores."""
     return User.objects.filter(role=Role.ADMINISTRADOR, is_active=True).order_by("id")
+
+
+@dataclass(frozen=True)
+class InboundSummary:
+    """What the mailbox page shows of the processing of emails (MAIL-02)."""
+
+    pending: int
+    replies: int
+    failed: int
+    failures: list[InboundEmail]
+
+
+def inbound_summary() -> InboundSummary:
+    """MAIL-02: emails waiting, answers waiting for MAIL-03 and the latest failed ones. Only
+    date, sender, attempts and reason are loaded: never the subject nor the body."""
+    pending = Q(status=InboundStatus.PENDING)
+    failed = Q(status=InboundStatus.ERROR)
+    counts = InboundEmail.objects.aggregate(
+        pending=Count("pk", filter=pending & Q(is_reply=False)),
+        replies=Count("pk", filter=pending & Q(is_reply=True)),
+        failed=Count("pk", filter=failed),
+    )
+    failures = (
+        InboundEmail.objects.filter(failed)
+        .only("received_at", "from_address", "attempts", "reason")
+        .order_by("-received_at", "-id")[:FAILED_INBOUND_LIMIT]
+    )
+    return InboundSummary(**counts, failures=list(failures))
 
 
 def _when(value: dt.datetime | None) -> str:

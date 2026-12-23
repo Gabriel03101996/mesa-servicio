@@ -141,8 +141,8 @@ def test_cfg02_empty_database_ends_complete() -> None:
         "TicketType": 3,
         "NumberingPolicy": 1,
         # holidays; SLA-01: check_sla and auto_close_resolved; TKT-05: rescan_attachments;
-        # MAIL-01: poll_mailbox
-        "PeriodicTask": 5,
+        # MAIL-01: poll_mailbox; MAIL-02: process_pending_inbound
+        "PeriodicTask": 6,
         "CrontabSchedule": 1,
         "EmailTemplate": 11,  # NOT-01: one per notification event
     }

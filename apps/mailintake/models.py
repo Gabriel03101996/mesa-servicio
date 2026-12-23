@@ -5,8 +5,10 @@
 At most one mailbox is active.
 
 ``InboundEmail`` is one downloaded message: ``poll_mailbox`` registers it as pending with its
-original ``.eml`` in the private storage; MAIL-02 processes it. ``message_id`` is unique in the
-database, so the same message is never registered twice (MAIL-06).
+original ``.eml`` in the private storage; ``process_inbound_email`` turns it into a ticket
+(MAIL-02). ``message_id`` is unique in the database, so the same message is never registered
+twice (MAIL-06), and the trigger of migration 0003 never lets its ``ticket`` change once set,
+so one email never generates two tickets.
 """
 
 from __future__ import annotations
@@ -142,6 +144,11 @@ class InboundEmail(BaseModel):
     )
     uid = models.PositiveBigIntegerField(_("UID IMAP"))
     uidvalidity = models.PositiveBigIntegerField(_("UIDVALIDITY IMAP"))
+    # MAIL-02: an answer to an existing ticket stays pending with this mark for MAIL-03.
+    is_reply = models.BooleanField(_("respuesta por procesar (MAIL-03)"), default=False)
+    # Spec 9.2: attempts already started, and when the next one may start.
+    attempts = models.PositiveSmallIntegerField(_("intentos"), default=0)
+    next_attempt_at = models.DateTimeField(_("próximo intento"), null=True, blank=True)
 
     class Meta:
         verbose_name = _("correo entrante")
@@ -154,6 +161,14 @@ class InboundEmail(BaseModel):
             ),
             models.CheckConstraint(
                 condition=~Q(message_id=""), name="mailintake_inbound_message_id_not_empty"
+            ),
+            models.CheckConstraint(
+                condition=~Q(status=InboundStatus.PROCESSED) | Q(ticket__isnull=False),
+                name="mailintake_inbound_processed_has_ticket",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status=InboundStatus.PENDING) | Q(ticket__isnull=True),
+                name="mailintake_inbound_pending_no_ticket",
             ),
         ]
         indexes: ClassVar[list[models.Index]] = [

@@ -56,6 +56,18 @@ sale a Internet. Ábrelo en <http://localhost:8025>. Los correos los envía el `
 Celery (cola `mail`), así que debe estar arriba. La prueba e2e del flujo de activación lee
 el correo con la API de Mailpit (`docker compose run --rm web pytest -m e2e`).
 
+### Al cambiar dependencias
+
+Si cambian los archivos de `requirements/`, reconstruye la imagen y **recrea** los contenedores:
+
+```bash
+docker compose build web worker beat
+docker compose up -d web worker beat
+```
+
+`docker compose restart` no basta: reinicia el contenedor con la imagen anterior. Si falta una
+dependencia, `web` y `worker` no arrancan y el registro muestra `ModuleNotFoundError`.
+
 ### Buzón de soporte en desarrollo (GreenMail)
 
 El servicio `greenmail` hace de buzón IMAP de soporte. Trae una cuenta fija: usuario
@@ -63,8 +75,8 @@ El servicio `greenmail` hace de buzón IMAP de soporte. Trae una cuenta fija: us
 `docker compose restart greenmail` lo vacía. Mailpit sigue recibiendo el correo **saliente** de
 la aplicación; GreenMail solo simula el **entrante**.
 
-1. Aplica las migraciones y ejecuta `bootstrap` (crea la tarea periódica «Lectura del buzón de
-   soporte», cada 60 s, en la cola `mail`).
+1. Aplica las migraciones y ejecuta `bootstrap` (crea las tareas periódicas «Lectura del buzón
+   de soporte» y «Procesamiento de correos pendientes», cada 60 s, en la cola `mail`).
 2. Entra como Administrador a **Administración → Buzón de soporte** y guarda:
 
    | Campo | Valor |
@@ -86,7 +98,9 @@ la aplicación; GreenMail solo simula el **entrante**.
    ```
 
    El correo queda registrado como pendiente (con su `.eml` en el almacenamiento privado) y se
-   mueve a `Procesados`. Con `worker` y `beat` arriba la lectura ocurre sola cada minuto.
+   mueve a `Procesados`. Con `worker` y `beat` arriba la lectura ocurre sola cada minuto y el
+   worker convierte cada pendiente en ticket (MAIL-02); si no puede tras 6 intentos, el correo
+   queda con error en la página del buzón. Las respuestas a un ticket esperan a MAIL-03.
 
 `send_test_email` solo funciona con `DEBUG=True` y envía directo al SMTP de GreenMail
 (`--host`/`--port` lo cambian; `--to` toma por defecto la dirección del buzón activo). Para

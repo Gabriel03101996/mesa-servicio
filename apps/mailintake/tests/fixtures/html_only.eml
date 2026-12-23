@@ -1,0 +1,14 @@
+From: Ana <ana@alcaldia.gov.co>
+Subject: Error en el portal
+Message-ID: <html@alcaldia.gov.co>
+To: soporte@mesa.local
+Date: Wed, 03 Mar 2027 09:00:00 -0500
+MIME-Version: 1.0
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+<html><head><title>Oculto</title><style>p { color: red }</style></head>
+<body onload="robar()"><p>Buenos d&iacute;as:</p><script>alert("robar")</script>
+<p>El portal muestra <b>error 500</b>.<br>Ver <a href="https://alcaldia.gov.co/portal">el portal</a>
+y <a href="javascript:robar()">esto</a>.</p><img src="https://rastreo.example/p.gif">
+<p>Valor &lt; 5 &amp; mayor</p></body></html>

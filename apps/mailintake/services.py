@@ -47,6 +47,7 @@ from apps.mailintake.selectors import (
     get_active_mailbox,
     mailbox_alert_recipients,
 )
+from apps.mailintake.tasks import process_inbound_email
 
 logger = logging.getLogger(__name__)
 
@@ -240,6 +241,11 @@ def register_inbound_email(mailbox_id: int, uidvalidity: int, fetched: FetchedMe
     try:
         with transaction.atomic():
             inbound.save()
+            # MAIL-02. ``robust``: with the broker down the row and its .eml are already
+            # committed, so the error must not reach the ``except`` below, which deletes the
+            # file; the sweep of pending emails picks this one up later.
+            # A lambda, not a partial: Django logs the ``__qualname__`` of a robust callback.
+            transaction.on_commit(lambda: process_inbound_email.delay(inbound.pk), robust=True)
     except IntegrityError:
         _delete_quietly(inbound)
         # Another run registered it in between (the lock should prevent it): a duplicate.

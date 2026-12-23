@@ -455,7 +455,7 @@ Treinta y seis modelos repartidos en las once apps. Todos heredan de un modelo b
 | tickets | TicketLink | from\_ticket, to\_ticket, kind | único (from, to, kind) |
 | tickets | SavedFilter | user, name, query (JSON) | único (user, name) |
 | mailintake | Mailbox | address, host, port, credentials (cifrado), folder, default\_ticket\_type, is\_active, last\_polled\_at, last\_error | address único |
-| mailintake | InboundEmail | mailbox, message\_id, in\_reply\_to, references, from\_address, subject, received\_at, status (procesado, rechazado, error), reason, ticket, eml\_file | message\_id único (garantiza MAIL-06) |
+| mailintake | InboundEmail | mailbox, message\_id, in\_reply\_to, references, from\_address, subject, received\_at, status (pendiente, procesado, rechazado, error), reason, ticket, eml\_file, is\_reply (respuesta en espera de MAIL-03), attempts, next\_attempt\_at | message\_id único (garantiza MAIL-06); CHECK procesado exige ticket y pendiente no lo tiene; ticket no cambia una vez asignado (trigger) |
 | mailintake | OutboundEmail | ticket, message\_id, to, subject, status, sent\_at, error | message\_id único; permite enlazar respuestas |
 | agenda | Event | title, kind, start, end, all\_day, owner, participants (M2M), source (GenericForeignKey), is\_locked, remind\_before | índice (start, end) |
 | tasks | Task | title, description, owner, priority, status, parent, contract, ticket, start\_date, baseline\_end, current\_end, actual\_end, progress\_manual, progress (calculado), blocked\_reason, lessons\_learned | CHECK progress entre 0 y 100; CHECK progress\_manual en (0, 25, 50, 75, 100) |
@@ -493,9 +493,9 @@ Credenciales cifradas en Mailbox.credentials. Si una lectura falla tres veces se
 4. **Hilo**: busca el ticket por la etiqueta \[SD-AAAA-NNNNNN\] del asunto; si no la hay, por In-Reply-To y References contra OutboundEmail.message\_id e InboundEmail.message\_id.
    1. Ticket encontrado y abierto o resuelto → comentario público; si estaba Resuelto, se reabre (regla 2.5).
    2. Ticket encontrado y cerrado o cancelado → ticket nuevo vinculado como "relacionado con".
-   3. Sin ticket → ticket nuevo.
+   3. Sin ticket → ticket nuevo, con el tipo por defecto del buzón (default\_ticket\_type), impacto Medio y urgencia Media, que se ajustan en el triaje.
 5. **Solicitante**: Contact por correo del remitente, o se crea; entidad por dominio del correo (EntityDomain) o "Por identificar". Si responde a un ticket alguien distinto del solicitante y de otra entidad, el comentario entra como nota interna marcada "remitente no reconocido".
-6. **Contenido**: se usa la parte text/plain; si solo hay HTML, se sanea con nh3 (sin scripts, estilos ni imágenes remotas). En respuestas se recorta el texto citado (separadores "El … escribió:", "On … wrote:", bloque "De: / Enviado:" de Outlook); el original completo queda en el .eml.
+6. **Contenido**: se usa la parte text/plain; si solo hay HTML, se sanea con nh3 (sin scripts, estilos ni imágenes remotas) y se convierte a texto plano; el HTML nunca se guarda ni se muestra. El cuerpo admite 20.000 caracteres; lo que sobra se recorta con un aviso. En respuestas se recorta el texto citado (separadores "El … escribió:", "On … wrote:", bloque "De: / Enviado:" de Outlook); el original completo queda en el .eml.
 7. **Anexos**: cada parte con nombre de archivo o Content-ID se valida por extensión, tamaño, tipo real (python-magic) y ClamAV. Las válidas se guardan como Attachment con hash SHA-256; las inválidas generan nota interna y se informan en el acuse.
 8. **Cierre**: InboundEmail queda procesado con el ticket enlazado; se encola el acuse de recibo con transaction.on\_commit.
 
@@ -515,7 +515,7 @@ Pantalla para Administrador y Coordinador con remitente, asunto, fecha, motivo y
 
 ## 10. Tareas asíncronas, notificaciones y cálculo de SLA
 
-Once tareas programadas y tres colas de Celery sostienen el correo, el SLA, los recordatorios y los reportes; todas son idempotentes y pueden ejecutarse dos veces sin duplicar efectos.
+Doce tareas programadas y tres colas de Celery sostienen el correo, el SLA, los recordatorios y los reportes; todas son idempotentes y pueden ejecutarse dos veces sin duplicar efectos.
 
 ### 10.1 Colas y configuración de Celery
 
@@ -529,6 +529,7 @@ Once tareas programadas y tres colas de Celery sostienen el correo, el SLA, los 
 | Tarea | Frecuencia | Qué hace |
 | --- | --- | --- |
 | poll\_mailbox | Cada 60 s por buzón | Sección 9.2, paso 1 |
+| process\_pending\_inbound | Cada 60 s | Vuelve a encolar los correos pendientes cuyo reintento venció o cuya tarea se perdió (9.2) |
 | check\_sla | Cada 60 s | Marca incumplimientos y envía alertas al 75 % y 100 % |
 | auto\_close\_resolved | Cada hora | Cierra tickets Resueltos con 3 días hábiles sin respuesta |
 | agenda\_reminders | Cada 5 min | Envía recordatorios de eventos próximos |

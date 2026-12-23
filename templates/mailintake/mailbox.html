@@ -7,6 +7,8 @@
 
 {# MAIL-01, spec 9.1: state of the readings; red after three failures in a row. #}
 {% include "mailintake/_status.html" %}
+{# MAIL-02: emails waiting to become tickets and those that failed. #}
+{% include "mailintake/_inbound.html" %}
 
 {% if can_manage %}
 {# MAIL-01: only the Administrador. The password is write-only: the field never shows it. #}

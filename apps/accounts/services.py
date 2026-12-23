@@ -19,7 +19,7 @@ from django.conf import settings
 from django.contrib.auth.models import Group
 from django.contrib.auth.signals import user_login_failed
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import HttpRequest
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
@@ -39,6 +39,7 @@ from apps.accounts.selectors import find_user_by_email, is_pending_activation, i
 from apps.accounts.tasks import send_activation_email, send_password_reset_email
 from apps.accounts.tokens import password_reset_token_generator
 from apps.contracts.models import Entity
+from apps.contracts.selectors import entity_for_email
 from apps.core.audit import record_event
 from apps.core.events import USER_DEACTIVATED, publish
 from apps.core.exceptions import BusinessRuleViolation
@@ -656,6 +657,7 @@ def reset_mfa_by_command(email: str) -> User:
 
 
 # --- Contacts: the requesters of tickets (TKT-01; spec 8.2) -----------------------------------
+CONTACT_NAME_MAX_LENGTH = 150
 DUPLICATE_CONTACT_MESSAGE = _("Ya existe un contacto con ese correo.")
 
 
@@ -718,6 +720,33 @@ def get_or_create_own_contact(user: User) -> Contact:
     existing.updated_by = user
     existing.save(update_fields=["user", "updated_by", "updated_at"])
     return existing
+
+
+@transaction.atomic
+def get_or_create_mail_contact(*, email: str, name: str) -> Contact:
+    """MAIL-04: the Contact of someone who writes by email, registered when missing.
+
+    - A known contact (ignoring case) is returned as it is, with its own entity.
+    - A Solicitante without a contact gets their own one, in the entity of their account.
+    - Anyone else: a new contact in the entity of their domain, or "Por identificar".
+    """
+    email = UserManager.normalize_email(email)
+    contact = Contact.objects.filter(email__iexact=email).first()
+    if contact is not None:
+        return contact
+    user = find_user_by_email(email)
+    if user is not None and user.role == Role.SOLICITANTE:
+        return get_or_create_own_contact(user)
+    name = " ".join(name.split())[:CONTACT_NAME_MAX_LENGTH] or email.partition("@")[0]
+    try:
+        with transaction.atomic():
+            return create_contact(email=email, name=name, entity=entity_for_email(email), by=None)
+    except (IntegrityError, ValidationError):
+        # Another email of the same sender registered it in between.
+        contact = Contact.objects.filter(email__iexact=email).first()
+        if contact is None:
+            raise
+        return contact
 
 
 @transaction.atomic

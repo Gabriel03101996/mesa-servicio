@@ -1,7 +1,7 @@
 """Ticket write services (TKT-01, TKT-02, TKT-03, TKT-04, TKT-05, TKT-06, TKT-08, USR-03,
 PER-04, NOT-01, SLA-01; spec 7.3 rule 2).
 
-``create_ticket`` is the only way a ticket is born: web form, phone and, later, mail intake.
+``create_ticket`` is the only way a ticket is born: web form, phone and mail intake.
 Attachments (TKT-05) come with the thread messages; those of the creation form arrive later.
 """
 
@@ -173,13 +173,15 @@ def create_ticket(
     - Warnings: 75 % of each target in business time (spec 2.4; TKT-07, TKT-08).
     - Number: yearly policy of T41a; initial ``TicketStatusChange``; audit event.
     - A P1 notifies the group's coordinator and available members (NOT-01).
+    - Channel: Correo only without ``by`` (mail intake, MAIL-02).
 
     Raises ``BusinessRuleViolation`` (inactive type or category, wrong channel, incomplete
     ITIL configuration) or ``ValidationError`` (duplicate contact).
     """
     if by is not None:
         ensure_can(by, CREATE_TICKET)
-    if channel not in MANUAL_CHANNELS:
+    # MAIL-02: only the system (mail intake, without user) uses the channel Correo.
+    if channel not in MANUAL_CHANNELS and not (by is None and channel == Channel.EMAIL):
         raise BusinessRuleViolation(
             _("Un ticket creado por una persona entra por el portal web o por teléfono."),
             code="channel_not_manual",

@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from io import StringIO
 from unittest.mock import MagicMock, patch
 
@@ -17,7 +20,7 @@ from apps.core.locks import redis_lock
 from apps.core.tests.test_locks import FakeRedis
 from apps.mailintake import tasks
 from apps.mailintake.models import InboundEmail, Mailbox
-from apps.mailintake.periodic import POLL_TASK_NAME, ensure_mailbox_periodic_task
+from apps.mailintake.periodic import POLL_TASK_NAME, PROCESS_TASK_NAME, ensure_mailbox_periodic_task
 from apps.mailintake.services import POLL_LOCK_NAME
 from apps.mailintake.tests.fakes import FakeImapServer, make_raw
 
@@ -54,11 +57,14 @@ def test_mail01_task_goes_to_the_mail_queue() -> None:
 def test_mail01_bootstrap_registers_the_periodic_task_once() -> None:
     first = ensure_mailbox_periodic_task()
     second = ensure_mailbox_periodic_task()
-    assert (first.created, first.existing) == (1, 0)
-    assert (second.created, second.existing) == (0, 1)
+    assert (first.created, first.existing) == (2, 0)
+    assert (second.created, second.existing) == (0, 2)
     entry = PeriodicTask.objects.select_related("interval").get(name=POLL_TASK_NAME)
     assert entry.task == "apps.mailintake.tasks.poll_mailbox"
     assert (entry.interval.every, entry.interval.period) == (60, IntervalSchedule.SECONDS)
+    sweep = PeriodicTask.objects.select_related("interval").get(name=PROCESS_TASK_NAME)
+    assert sweep.task == "apps.mailintake.tasks.process_pending_inbound"
+    assert (sweep.interval.every, sweep.interval.period) == (60, IntervalSchedule.SECONDS)
     assert "Lectura del buzón de soporte" in [str(label) for label, _step in get_bootstrap_steps()]
 
 
@@ -113,3 +119,24 @@ def test_mail01_send_test_email_goes_to_greenmail(settings: Settings, mailbox: M
     assert message.to == ["soporte@mesa.local"] and message.from_email == "ana@entidad.gov.co"
     assert message.subject == "Hola" and message.body == "Prueba"
     assert "soporte@mesa.local" in out.getvalue()
+
+
+def test_mail02_worker_without_a_dependency_refuses_to_start() -> None:
+    """A container of an old image, without nh3: loading the tasks as the worker does at
+    startup must fail there, not later inside each task with the emails left pending."""
+    code = (
+        "import sys; sys.modules['nh3'] = None; "
+        "from config.celery import app; app.loader.import_default_modules(); "
+        "print('worker started')"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=settings.BASE_DIR,
+        env={**os.environ, "DJANGO_SETTINGS_MODULE": "config.settings.test"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode != 0 and "worker started" not in result.stdout
+    assert "ModuleNotFoundError" in result.stderr and "nh3" in result.stderr

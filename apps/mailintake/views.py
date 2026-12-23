@@ -20,7 +20,7 @@ from apps.core.permissions import can, ensure_can, permission_required
 from apps.mailintake.forms import MailboxForm
 from apps.mailintake.models import Mailbox
 from apps.mailintake.rules import MANAGE_MAILBOX, VIEW_MAILBOX
-from apps.mailintake.selectors import FAILURES_BEFORE_ALERT, get_mailbox
+from apps.mailintake.selectors import FAILURES_BEFORE_ALERT, get_mailbox, inbound_summary
 from apps.mailintake.services import check_connection, save_mailbox
 
 
@@ -32,6 +32,7 @@ def _context(
         "form": form,
         "can_manage": can_manage,
         "in_alert": mailbox is not None and mailbox.consecutive_failures >= FAILURES_BEFORE_ALERT,
+        "inbound": inbound_summary() if mailbox is not None else None,
     }
 
 

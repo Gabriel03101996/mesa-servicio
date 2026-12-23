@@ -1,0 +1,17 @@
+From: Ana <ana@alcaldia.gov.co>
+Subject: Dos versiones
+Message-ID: <alternativa@alcaldia.gov.co>
+To: soporte@mesa.local
+Date: Wed, 03 Mar 2027 09:00:00 -0500
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="sep"
+
+--sep
+Content-Type: text/plain; charset="utf-8"
+
+Version en texto.
+--sep
+Content-Type: text/html; charset="utf-8"
+
+<p>Version en HTML.</p>
+--sep--
