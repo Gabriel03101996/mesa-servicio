@@ -2,7 +2,8 @@
 PER-04, NOT-01, SLA-01; spec 7.3 rule 2).
 
 ``create_ticket`` is the only way a ticket is born: web form, phone and mail intake.
-Attachments (TKT-05) come with the thread messages; those of the creation form arrive later.
+Attachments (TKT-05) come with the thread messages or, without message, with the email that
+opens the ticket (MAIL-02); those of the creation form arrive later.
 """
 
 from __future__ import annotations
@@ -12,7 +13,6 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from email.utils import make_msgid, parseaddr
-from functools import partial
 from typing import Any
 
 from django.conf import settings
@@ -52,7 +52,7 @@ from apps.core.permissions import Role, can, ensure_can, has_role, is_active_sup
 from apps.core.services import BootstrapResult, ensure_interval_tasks
 from apps.staff.models import SupportGroup
 from apps.staff.selectors import get_default_group
-from apps.tickets.attachments import ValidatedUpload, validate_uploads
+from apps.tickets.attachments import RejectedUpload, ValidatedUpload, validate_uploads
 from apps.tickets.models import (
     FINAL_STATUSES,
     OPEN_STATUSES,
@@ -160,6 +160,7 @@ def create_ticket(
     channel: Channel | str,
     by: User | None,
     category: Category | None = None,
+    uploads: Sequence[ValidatedUpload] = (),
     request: HttpRequest | None = None,
 ) -> Ticket:
     """Create a ticket in state Nuevo and return it (TKT-01, TKT-02).
@@ -174,6 +175,8 @@ def create_ticket(
     - Number: yearly policy of T41a; initial ``TicketStatusChange``; audit event.
     - A P1 notifies the group's coordinator and available members (NOT-01).
     - Channel: Correo only without ``by`` (mail intake, MAIL-02).
+    - ``uploads``: files of the description, already validated (MAIL-02). If the caller's
+      transaction fails, it must call ``discard_uploads`` with them.
 
     Raises ``BusinessRuleViolation`` (inactive type or category, wrong channel, incomplete
     ITIL configuration) or ``ValidationError`` (duplicate contact).
@@ -220,13 +223,14 @@ def create_ticket(
     TicketStatusChange.objects.create(
         ticket=ticket, from_status="", to_status=TicketStatus.NEW, changed_by=by, changed_at=now
     )
-    record_event(
-        AuditAction.TICKET_CREATED,
-        actor=by,
-        obj=ticket,
-        request=request,
-        detail={"number": ticket.number, "priority": priority, "channel": str(channel)},
-    )
+    detail: dict[str, Any] = {
+        "number": ticket.number,
+        "priority": priority,
+        "channel": str(channel),
+    }
+    if uploads:
+        detail["attachments"] = _store_attachments(ticket, None, uploads, by, now)
+    record_event(AuditAction.TICKET_CREATED, actor=by, obj=ticket, request=request, detail=detail)
     if priority == Priority.P1:  # NOT-01, spec 10.4: "Ticket P1 creado", immediately
         notify_p1(ticket, by)
     return ticket
@@ -654,11 +658,22 @@ def attachment_storage() -> Any:
     return storages["attachments"]
 
 
+def _queue_scan(attachment_id: int) -> None:
+    """Scan on commit. ``robust``: without broker, ``rescan_attachments`` picks it up. Not a
+    ``partial``: to log the failure of a robust callback Django needs its ``__qualname__``."""
+    transaction.on_commit(lambda: scan_attachment.delay(attachment_id), robust=True)
+
+
 def _store_attachments(
-    message: TicketMessage, uploads: Sequence[ValidatedUpload], by: User
+    ticket: Ticket,
+    message: TicketMessage | None,
+    uploads: Sequence[ValidatedUpload],
+    by: User | None,
+    at: dt.datetime,
 ) -> list[int]:
-    """Save the content and the row of each validated file of ``message``, inside the
-    message's transaction, and queue its scan on commit (spec 7.3 rule 2)."""
+    """Save the content and the row of each validated file of ``message`` (``None``: of the
+    ticket's description), inside the caller's transaction, and queue its scan on commit
+    (spec 7.3 rule 2)."""
     storage = attachment_storage()
     ids: list[int] = []
     for upload in uploads:
@@ -669,7 +684,7 @@ def _store_attachments(
             storage.delete(saved)
             raise RuntimeError("attachment_path_collision")
         attachment = Attachment.objects.create(
-            ticket_id=message.ticket_id,
+            ticket=ticket,
             message=message,
             original_name=upload.original_name,
             stored_name=upload.stored_name,
@@ -677,17 +692,31 @@ def _store_attachments(
             sha256=upload.sha256,
             detected_mime=upload.detected_mime,
             uploaded_by=by,
-            created_at=message.created_at,
+            is_inline=upload.is_inline,
+            created_at=at,
         )
-        transaction.on_commit(partial(scan_attachment.delay, attachment.pk))
+        _queue_scan(attachment.pk)
         ids.append(attachment.pk)
     return ids
 
 
-def _discard_stored(uploads: Sequence[ValidatedUpload]) -> None:
-    """Delete what a failed message left in the storage (its rows were rolled back)."""
+def discard_uploads(uploads: Sequence[ValidatedUpload]) -> None:
+    """Delete what a failed message or ticket left in the storage (its rows were rolled back).
+    Call it outside the failed transaction.
+
+    A file that has its row is kept: the failure came after the commit (for example, no broker
+    to queue a task) and its content must not be lost."""
+    if not uploads:
+        return
     storage = attachment_storage()
+    saved = set(
+        Attachment.objects.filter(
+            stored_name__in=[upload.stored_name for upload in uploads]
+        ).values_list("stored_name", flat=True)
+    )
     for upload in uploads:
+        if upload.stored_name in saved:
+            continue
         try:
             storage.delete(storage_path_for(upload.stored_name.hex))
         except OSError:
@@ -708,9 +737,30 @@ def _post_with_attachments(
     try:
         message: TicketMessage = post(author=author, uploads=uploads, **kwargs)
     except Exception:
-        _discard_stored(uploads)
+        discard_uploads(uploads)
         raise
     return message
+
+
+def add_rejected_files_note(ticket: Ticket, rejected: Sequence[RejectedUpload]) -> TicketMessage:
+    """MAIL-08: one internal note of the system with every file of the email that was not
+    stored and why. Like the antivirus note, it does not change the ticket's version."""
+    lines = [_("Archivos del correo que no se guardaron:")]
+    room = MESSAGE_MAX_LENGTH - len(lines[0]) - 50  # 50: the "y N más" line
+    for index, item in enumerate(rejected):
+        line = f"- {item.reason}"
+        room -= len(line) + 1
+        if room < 0:
+            lines.append(_("… y %(count)d más.") % {"count": len(rejected) - index})
+            break
+        lines.append(line)
+    return TicketMessage.objects.create(
+        ticket=ticket,
+        author=None,
+        kind=MessageKind.INTERNAL,
+        body="\n".join(lines),
+        created_at=timezone.now(),
+    )
 
 
 def add_public_reply(
@@ -763,7 +813,7 @@ def _add_public_reply(
     ensure_can(author, REPLY_PUBLIC, locked)
     now = timezone.now()
     message = _post_public_reply(locked, author, body, time_spent, now)
-    attachment_ids = _store_attachments(message, uploads, author)
+    attachment_ids = _store_attachments(locked, message, uploads, author, message.created_at)
     by_requester = locked.requester.user_id == author.pk
     if by_requester and locked.status == TicketStatus.RESOLVED:
         locked = _reopen(locked, author, request)
@@ -855,7 +905,7 @@ def _add_internal_note(
         time_spent_minutes=time_spent,
         created_at=timezone.now(),
     )
-    attachment_ids = _store_attachments(message, uploads, author)
+    attachment_ids = _store_attachments(locked, message, uploads, author, message.created_at)
     _touch(locked, author)
     detail: dict[str, Any] = {"number": locked.number, "message": message.pk}
     if attachment_ids:

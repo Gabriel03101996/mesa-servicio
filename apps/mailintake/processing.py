@@ -11,8 +11,11 @@ Each attempt has two transactions:
 A failure is recorded on the email (never raised) with a safe text: neither the text of an
 unexpected exception nor anything of the message is stored or logged (spec 12.4).
 
-Not here: answers to a ticket are only marked, for MAIL-03; attachments come with part 2 of
-T53, the acknowledgement with MAIL-05 and the rejection filters with MAIL-07.
+The files go through the validation and antivirus of TKT-05. A rejected one never stops the
+ticket: it is not stored and one internal note lists them all (MAIL-08).
+
+Not here: answers to a ticket are only marked, for MAIL-03; the acknowledgement, which tells
+the sender about the rejected files, comes with MAIL-05 and the rejection filters with MAIL-07.
 """
 
 from __future__ import annotations
@@ -34,8 +37,9 @@ from apps.core.locks import redis_lock
 from apps.mailintake.models import InboundEmail, InboundStatus
 from apps.mailintake.parsing import MalformedEmail, parse_email
 from apps.mailintake.tasks import process_inbound_email
+from apps.tickets.attachments import ValidatedUpload, screen_uploads
 from apps.tickets.models import Channel, Ticket, TicketMessage
-from apps.tickets.services import create_ticket
+from apps.tickets.services import add_rejected_files_note, create_ticket, discard_uploads
 
 logger = logging.getLogger(__name__)
 
@@ -124,8 +128,10 @@ def _mark_reply(inbound: InboundEmail) -> None:
 
 
 @transaction.atomic
-def _process(inbound_id: int) -> Ticket | None:
-    """Create the ticket of a claimed email and link both, or mark the email as an answer."""
+def _process(inbound_id: int, stored: list[ValidatedUpload]) -> Ticket | None:
+    """Create the ticket of a claimed email with its files and link both, or mark the email as
+    an answer. The files about to be written are added to ``stored``: a rollback does not
+    remove them from the storage, so the caller does if this fails."""
     inbound = (
         InboundEmail.objects.select_for_update(of=("self",))
         .select_related("mailbox__default_ticket_type")
@@ -137,8 +143,10 @@ def _process(inbound_id: int) -> Ticket | None:
         _mark_reply(inbound)
         logger.info("inbound_email_is_reply inbound_id=%s", inbound_id)
         return None
-    with inbound.eml_file.open("rb") as stored:
-        parsed = parse_email(stored.read())
+    with inbound.eml_file.open("rb") as eml:
+        parsed = parse_email(eml.read())
+    screened = screen_uploads(parsed.files)
+    stored.extend(screened.accepted)
     ticket = create_ticket(
         ticket_type=inbound.mailbox.default_ticket_type,
         subject=parsed.subject,
@@ -148,7 +156,16 @@ def _process(inbound_id: int) -> Ticket | None:
         urgency=DEFAULT_URGENCY,
         channel=Channel.EMAIL,
         by=None,
+        uploads=screened.accepted,
     )
+    if screened.rejected:
+        add_rejected_files_note(ticket, screened.rejected)
+        logger.info(
+            "inbound_files_rejected inbound_id=%s ticket_id=%s codes=%s",
+            inbound_id,
+            ticket.pk,
+            ",".join(item.code for item in screened.rejected),
+        )
     inbound.ticket = ticket
     inbound.status = InboundStatus.PROCESSED
     inbound.reason = ""
@@ -201,9 +218,11 @@ def process_inbound(inbound_id: int) -> Ticket | None:
     if attempt is None:
         logger.info("inbound_email_skipped inbound_id=%s", inbound_id)
         return None
+    stored: list[ValidatedUpload] = []
     try:
-        ticket = _process(inbound_id)
+        ticket = _process(inbound_id, stored)
     except Exception as exc:
+        discard_uploads(stored)
         _record_failure(inbound_id, attempt, exc)
         return None
     if ticket is not None:

@@ -6,6 +6,7 @@
   <span style="overflow-wrap:anywhere">{{ attachment.original_name }}</span>
   {% endif %}
   <span class="text-body-secondary">{{ attachment.size|filesizeformat }}</span>
+  {% if attachment.is_inline %}<span class="badge text-bg-light"><i class="bi bi-image" aria-hidden="true"></i> {% trans "Incrustada" %}</span>{% endif %}
   {% if attachment.scan_status == "pending" %}
   <span class="badge text-bg-secondary"><i class="bi bi-hourglass-split" aria-hidden="true"></i> {% trans "En revisión" %}</span>
   {% elif attachment.scan_status == "quarantined" %}

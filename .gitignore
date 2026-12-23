@@ -34,3 +34,6 @@ celerybeat-schedule*
 
 # Playwright (pytest -m e2e --tracing)
 test-results/
+
+# Archivos de prueba locales (send_test_email --attach tmp/...)
+tmp/

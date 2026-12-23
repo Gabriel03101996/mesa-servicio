@@ -1,0 +1,42 @@
+From: Ana <ana@alcaldia.gov.co>
+To: soporte@mesa.local
+Subject: Correo con anexos
+Message-ID: <att_several_rejected@alcaldia.gov.co>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="B"
+
+--B
+Content-Type: text/plain; charset=utf-8
+
+Adjunto los archivos.
+--B
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="bueno.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyA+PgplbmRvYmoKdHJhaWxl
+cgo8PD4+CiUlRU9GCg==
+--B
+Content-Type: application/x-msdownload
+Content-Disposition: attachment; filename="../../programa.exe"
+Content-Transfer-Encoding: base64
+
+TVqQAAMAAAAEAAAA//8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAgAAAAA4fug4AtAnNIbgBTM0hVGhpcyBwcm9ncmFtIGNhbm5vdCBiZSBydW4gaW4gRE9TIG1v
+ZGUuDQ0KJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAABQRQAA
+--B
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="falso.pdf"
+Content-Transfer-Encoding: base64
+
+TVqQAAMAAAAEAAAA//8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAgAAAAA4fug4AtAnNIbgBTM0hVGhpcyBwcm9ncmFtIGNhbm5vdCBiZSBydW4gaW4gRE9TIG1v
+ZGUuDQ0KJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAABQRQAA
+--B
+Content-Type: text/plain
+Content-Disposition: attachment; filename="vacio.txt"
+Content-Transfer-Encoding: base64
+
+--B--

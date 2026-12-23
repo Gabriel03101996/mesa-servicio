@@ -25,6 +25,16 @@
     {% endif %}
     </div>
 
+    {% if description_attachments %}{# MAIL-02: files of the email that opened the ticket. #}
+    <section class="mb-4" aria-labelledby="anexos-descripcion">
+      <h2 id="anexos-descripcion" class="sd-block-title">{% trans "Anexos" %}</h2>
+      <ul class="list-unstyled mb-0 small" aria-live="polite" data-description-attachments>
+        {% for attachment in description_attachments %}{% include "tickets/_attachment.html" %}
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+
     <section class="mb-4" aria-labelledby="linea-tiempo">
       <h2 id="linea-tiempo" class="sd-block-title">{% trans "Línea de tiempo" %}</h2>
       {% include "tickets/_timeline.html" %}

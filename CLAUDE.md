@@ -69,3 +69,7 @@ views.py, urls.py, tasks.py, admin.py, tests/.
 - No hagas commits ni push: el desarrollador los hace después de verificar la tarea.
 - No ejecutes migrate en la base de desarrollo sin mostrarme antes la migración.
 - En la terminal de Claude code me aparezca la explicación en español
+- Si una tarea cambia requirements/ o el Dockerfile, dilo explícitamente
+  al final del plan y de la tarea: "Requiere reconstruir la imagen:
+  docker compose up -d --build". Si crea o cambia tareas periódicas,
+  agrega: "Requiere ejecutar bootstrap".

@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from io import StringIO
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -140,3 +141,44 @@ def test_mail02_worker_without_a_dependency_refuses_to_start() -> None:
     )
     assert result.returncode != 0 and "worker started" not in result.stdout
     assert "ModuleNotFoundError" in result.stderr and "nh3" in result.stderr
+
+
+def test_mail02_send_test_email_attaches_project_files(
+    settings: Settings, mailbox: Mailbox, tmp_path: Path
+) -> None:
+    settings.DEBUG = True
+    settings.BASE_DIR = tmp_path / "proyecto"
+    (settings.BASE_DIR / "tmp").mkdir(parents=True)
+    (settings.BASE_DIR / "tmp" / "acta.pdf").write_bytes(b"%PDF-1.4")
+    (settings.BASE_DIR / "tmp" / "notas.txt").write_bytes("sesión".encode("cp1252"))
+    (tmp_path / "secreto.txt").write_text("fuera")
+    (settings.BASE_DIR / "tmp" / "enlace.txt").symlink_to(tmp_path / "secreto.txt")
+    connection = MagicMock()
+
+    def send(*paths: str) -> None:
+        with patch(
+            "apps.mailintake.management.commands.send_test_email.get_connection",
+            return_value=connection,
+        ):
+            call_command(
+                "send_test_email",
+                "--from=a@b.co",
+                "--subject=s",
+                "--body=b",
+                *[f"--attach={path}" for path in paths],
+                stdout=StringIO(),
+            )
+
+    send("tmp/acta.pdf", "tmp/notas.txt")
+    (message,) = connection.send_messages.call_args.args[0]
+    assert [(name, content) for name, content, _kind in message.attachments] == [
+        ("acta.pdf", b"%PDF-1.4"),
+        ("notas.txt", "sesión".encode("cp1252")),
+    ]
+    connection.reset_mock()
+    for bad in ("../secreto.txt", str(tmp_path / "secreto.txt"), "tmp/enlace.txt"):
+        with pytest.raises(CommandError, match="dentro del proyecto"):
+            send(bad)
+    with pytest.raises(CommandError, match="No existe"):
+        send("tmp/nada.pdf")
+    connection.send_messages.assert_not_called()

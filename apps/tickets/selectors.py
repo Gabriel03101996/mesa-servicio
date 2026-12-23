@@ -789,6 +789,12 @@ def get_ticket_attachment(ticket: Ticket, pk: int) -> Attachment | None:
     )
 
 
+def description_attachments(ticket: Ticket) -> list[Attachment]:
+    """MAIL-02: files of the ticket's description, documents before embedded images. Whoever
+    sees the ticket sees them."""
+    return list(ticket.attachments.filter(message__isnull=True).order_by("is_inline", "id"))
+
+
 def rescan_candidates(pending_before: dt.datetime, *, limit: int) -> list[int]:
     """Spec 12.2: ids of the quarantined attachments and of the pending ones created before
     ``pending_before``, oldest first."""

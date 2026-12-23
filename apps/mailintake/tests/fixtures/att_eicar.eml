@@ -1,0 +1,18 @@
+From: Ana <ana@alcaldia.gov.co>
+To: soporte@mesa.local
+Subject: Correo con anexos
+Message-ID: <att_eicar@alcaldia.gov.co>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="B"
+
+--B
+Content-Type: text/plain; charset=utf-8
+
+Adjunto los archivos.
+--B
+Content-Type: text/plain
+Content-Disposition: attachment; filename="prueba.txt"
+Content-Transfer-Encoding: base64
+
+@EICAR@
+--B--

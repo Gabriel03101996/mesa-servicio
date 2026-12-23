@@ -186,12 +186,14 @@ def can_edit_ticket(user: UserLike, obj: Any = None) -> bool:
 
 
 def can_download_attachment(user: UserLike, obj: Any = None) -> bool:
-    """TKT-05, spec 7.3 rule 5: whoever sees the ticket downloads the files of its public
-    replies; those of internal notes only the support staff (never Solicitante nor
-    Consulta). Without an attachment: whether the user reads any ticket at all."""
+    """TKT-05, spec 7.3 rule 5: whoever sees the ticket downloads the files of its description
+    (without message, MAIL-02) and of its public replies; those of internal notes only the
+    support staff (never Solicitante nor Consulta). Without an attachment:
+    whether the user reads any ticket at all."""
     if obj is None:
         return can_view_ticket(user)
-    if obj.message.is_internal and not can_view_internal(user, obj.ticket):
+    internal = obj.message is not None and obj.message.is_internal
+    if internal and not can_view_internal(user, obj.ticket):
         return False
     return can_view_ticket(user, obj.ticket)
 

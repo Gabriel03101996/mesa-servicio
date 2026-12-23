@@ -1,0 +1,80 @@
+From: Ana <ana@alcaldia.gov.co>
+To: soporte@mesa.local
+Subject: Correo con anexos
+Message-ID: <att_eleven@alcaldia.gov.co>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="B"
+
+--B
+Content-Type: text/plain; charset=utf-8
+
+Adjunto los archivos.
+--B
+Content-Type: image/png
+Content-ID: <logo@x>
+Content-Disposition: inline; filename="logo.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4z8DwHwAFAAIBoa0t
+bwAAAABJRU5ErkJggg==
+--B
+Content-Type: text/plain
+Content-Disposition: attachment; filename="doc01.txt"
+Content-Transfer-Encoding: base64
+
+ZG9jdW1lbnRvIDEK
+--B
+Content-Type: text/plain
+Content-Disposition: attachment; filename="doc02.txt"
+Content-Transfer-Encoding: base64
+
+ZG9jdW1lbnRvIDIK
+--B
+Content-Type: text/plain
+Content-Disposition: attachment; filename="doc03.txt"
+Content-Transfer-Encoding: base64
+
+ZG9jdW1lbnRvIDMK
+--B
+Content-Type: text/plain
+Content-Disposition: attachment; filename="doc04.txt"
+Content-Transfer-Encoding: base64
+
+ZG9jdW1lbnRvIDQK
+--B
+Content-Type: text/plain
+Content-Disposition: attachment; filename="doc05.txt"
+Content-Transfer-Encoding: base64
+
+ZG9jdW1lbnRvIDUK
+--B
+Content-Type: text/plain
+Content-Disposition: attachment; filename="doc06.txt"
+Content-Transfer-Encoding: base64
+
+ZG9jdW1lbnRvIDYK
+--B
+Content-Type: text/plain
+Content-Disposition: attachment; filename="doc07.txt"
+Content-Transfer-Encoding: base64
+
+ZG9jdW1lbnRvIDcK
+--B
+Content-Type: text/plain
+Content-Disposition: attachment; filename="doc08.txt"
+Content-Transfer-Encoding: base64
+
+ZG9jdW1lbnRvIDgK
+--B
+Content-Type: text/plain
+Content-Disposition: attachment; filename="doc09.txt"
+Content-Transfer-Encoding: base64
+
+ZG9jdW1lbnRvIDkK
+--B
+Content-Type: text/plain
+Content-Disposition: attachment; filename="doc10.txt"
+Content-Transfer-Encoding: base64
+
+ZG9jdW1lbnRvIDEwCg==
+--B--

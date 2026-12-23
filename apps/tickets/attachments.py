@@ -1,8 +1,13 @@
-"""Validation of uploaded attachments (TKT-05; spec 4.2, 12.2). Pure: writes nothing.
+"""Validation of attachments (TKT-05, MAIL-02; spec 4.2, 9.2, 12.2). Pure: writes nothing.
 
-``validate_uploads`` checks every file of a message before anything is stored, so a
-rejection leaves no row and no file behind. The type is the one of the content (libmagic),
-never the one the browser sends, and it must match the extension.
+Both entry points apply the same checks before anything is stored:
+
+- ``validate_uploads`` (web): the first problem rejects the whole message.
+- ``screen_uploads`` (mail intake): each bad file is set apart with its reason and the good
+  ones go on, because an email cannot be sent back to be corrected (MAIL-08).
+
+The type is the one of the content (libmagic), never the one the browser or the email
+declares, and it must match the extension.
 """
 
 from __future__ import annotations
@@ -14,7 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import magic
-from django.core.files.uploadedfile import UploadedFile
+from django.core.files.uploadedfile import SimpleUploadedFile, UploadedFile
 from django.utils.translation import gettext as _
 
 from apps.core.exceptions import BusinessRuleViolation
@@ -68,7 +73,32 @@ class ValidatedUpload:
     size: int
     sha256: str
     detected_mime: str
+    is_inline: bool = False
     stored_name: uuid.UUID = field(default_factory=uuid.uuid4)
+
+
+@dataclass(frozen=True)
+class IncomingFile:
+    """A file of an email (MAIL-02). ``name`` is the declared one, "" if there is none."""
+
+    name: str
+    content: bytes
+    is_inline: bool = False
+
+
+@dataclass(frozen=True)
+class RejectedUpload:
+    """A file that is not stored, with the reason to show (MAIL-08)."""
+
+    name: str
+    reason: str
+    code: str
+
+
+@dataclass(frozen=True)
+class ScreenedUploads:
+    accepted: list[ValidatedUpload]
+    rejected: list[RejectedUpload]
 
 
 def sanitize_filename(name: str | None) -> str:
@@ -124,6 +154,45 @@ def _reject(message: str, code: str) -> BusinessRuleViolation:
     return BusinessRuleViolation(message, code=code)
 
 
+def _check_size(name: str, size: int) -> None:
+    if size <= 0:
+        raise _reject(_("«%(name)s» está vacío.") % {"name": name}, "attachment_empty")
+    if size > MAX_FILE_SIZE:
+        raise _reject(
+            _("«%(name)s» supera el tamaño máximo de 25 MB.") % {"name": name},
+            "attachment_too_large",
+        )
+
+
+def _check_extension(name: str) -> None:
+    if extension_of(name) not in ALLOWED_TYPES:
+        raise _reject(
+            _("«%(name)s» tiene una extensión no permitida. Se aceptan: %(allowed)s.")
+            % {"name": name, "allowed": ", ".join(ALLOWED_EXTENSIONS)},
+            "attachment_extension",
+        )
+
+
+def _check_content(upload: UploadedFile, name: str, *, is_inline: bool = False) -> ValidatedUpload:
+    """Real type against the extension; the size and the extension are already checked."""
+    extension = extension_of(name)
+    mime = detect_mime(upload)
+    if mime not in ALLOWED_TYPES[extension]:
+        raise _reject(
+            _("El contenido de «%(name)s» no corresponde a un archivo .%(ext)s.")
+            % {"name": name, "ext": extension},
+            "attachment_type_mismatch",
+        )
+    return ValidatedUpload(
+        file=upload,
+        original_name=name,
+        size=upload.size or 0,
+        sha256=_sha256(upload),
+        detected_mime=mime,
+        is_inline=is_inline,
+    )
+
+
 def validate_uploads(files: Sequence[UploadedFile]) -> list[ValidatedUpload]:
     """TKT-05: check every file of one message; raise ``BusinessRuleViolation`` at the first
     problem, naming the file. Cheap checks (count, sizes, extensions) go before reading the
@@ -137,41 +206,71 @@ def validate_uploads(files: Sequence[UploadedFile]) -> list[ValidatedUpload]:
     total = 0
     for upload, name in zip(files, names, strict=True):
         size = upload.size or 0
-        if size <= 0:
-            raise _reject(_("«%(name)s» está vacío.") % {"name": name}, "attachment_empty")
-        if size > MAX_FILE_SIZE:
-            raise _reject(
-                _("«%(name)s» supera el tamaño máximo de 25 MB.") % {"name": name},
-                "attachment_too_large",
-            )
+        _check_size(name, size)
         total += size
-        if extension_of(name) not in ALLOWED_TYPES:
-            raise _reject(
-                _("«%(name)s» tiene una extensión no permitida. Se aceptan: %(allowed)s.")
-                % {"name": name, "allowed": ", ".join(ALLOWED_EXTENSIONS)},
-                "attachment_extension",
-            )
+        _check_extension(name)
     if total > MAX_TOTAL_SIZE:
         raise _reject(
             _("Los anexos de un mensaje suman más de 25 MB."), "attachment_total_too_large"
         )
-    validated: list[ValidatedUpload] = []
-    for upload, name in zip(files, names, strict=True):
-        extension = extension_of(name)
-        mime = detect_mime(upload)
-        if mime not in ALLOWED_TYPES[extension]:
-            raise _reject(
-                _("El contenido de «%(name)s» no corresponde a un archivo .%(ext)s.")
-                % {"name": name, "ext": extension},
-                "attachment_type_mismatch",
-            )
-        validated.append(
-            ValidatedUpload(
-                file=upload,
-                original_name=name,
-                size=upload.size or 0,
-                sha256=_sha256(upload),
-                detected_mime=mime,
-            )
+    return [_check_content(upload, name) for upload, name in zip(files, names, strict=True)]
+
+
+# --- Files of an email (MAIL-02, MAIL-08) -------------------------------------------------------
+
+
+def _name_of(file: IncomingFile, position: int) -> str:
+    """The declared name, sanitized. Without a usable one, ``anexo-N`` or ``imagen-N`` with the
+    extension of the REAL type; none if that type is not allowed, so the file is rejected."""
+    name = sanitize_filename(file.name)
+    if name != FALLBACK_NAME:
+        return name
+    stem = (_("imagen-%(n)d") if file.is_inline else _("anexo-%(n)d")) % {"n": position}
+    try:
+        mime = magic.from_buffer(file.content[:SNIFF_BYTES], mime=True) if file.content else ""
+    except magic.MagicException:
+        mime = ""
+    # A plain ZIP is "zip", although docx and others may also be reported so.
+    extension = (
+        "zip" if mime == _ZIP else next((e for e, m in ALLOWED_TYPES.items() if mime in m), "")
+    )
+    return f"{stem}.{extension}" if extension else stem
+
+
+def _check_quota(name: str, size: int, accepted: Sequence[ValidatedUpload]) -> None:
+    """The limits per message, counting only the files already accepted."""
+    if len(accepted) >= MAX_FILES:
+        raise _reject(
+            _("«%(name)s» supera el límite de %(max)d archivos por mensaje.")
+            % {"name": name, "max": MAX_FILES},
+            "attachment_too_many",
         )
-    return validated
+    if sum(upload.size for upload in accepted) + size > MAX_TOTAL_SIZE:
+        raise _reject(
+            _("«%(name)s» no cabe: los anexos de un mensaje suman más de 25 MB.") % {"name": name},
+            "attachment_total_too_large",
+        )
+
+
+def screen_uploads(files: Sequence[IncomingFile]) -> ScreenedUploads:
+    """MAIL-02, MAIL-08: the checks of ``validate_uploads`` file by file; never raises for a bad
+    file. Embedded images go last, so the logos of a signature never take the place of a
+    document."""
+    accepted: list[ValidatedUpload] = []
+    rejected: list[RejectedUpload] = []
+    numbered = sorted(enumerate(files, start=1), key=lambda item: item[1].is_inline)
+    for position, file in numbered:
+        name = _name_of(file, position)
+        size = len(file.content)
+        try:
+            _check_size(name, size)
+            _check_extension(name)
+            _check_quota(name, size, accepted)
+            upload = SimpleUploadedFile(name, file.content)
+            accepted.append(_check_content(upload, name, is_inline=file.is_inline))
+        except BusinessRuleViolation as exc:
+            rejected.append(RejectedUpload(name, exc.user_message, exc.code))
+        except magic.MagicException:
+            reason = _("No se pudo comprobar el tipo de «%(name)s».") % {"name": name}
+            rejected.append(RejectedUpload(name, reason, "attachment_type_unknown"))
+    return ScreenedUploads(accepted, rejected)

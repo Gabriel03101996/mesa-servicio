@@ -103,7 +103,9 @@ la aplicación; GreenMail solo simula el **entrante**.
    queda con error en la página del buzón. Las respuestas a un ticket esperan a MAIL-03.
 
 `send_test_email` solo funciona con `DEBUG=True` y envía directo al SMTP de GreenMail
-(`--host`/`--port` lo cambian; `--to` toma por defecto la dirección del buzón activo). Para
+(`--host`/`--port` lo cambian; `--to` toma por defecto la dirección del buzón activo). Con
+`--attach` (repetible) adjunta archivos del proyecto, por ejemplo
+`--attach tmp/acta.pdf --attach tmp/foto.png`; `tmp/` no se versiona. Para
 revisar el buzón con un cliente de correo: IMAP `localhost:3143`, sin TLS.
 
 En producción el buzón usa IMAPS (puerto 993) con verificación de certificado y una

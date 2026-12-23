@@ -1,0 +1,34 @@
+From: Ana <ana@alcaldia.gov.co>
+To: soporte@mesa.local
+Subject: Correo con anexos
+Message-ID: <att_forwarded@alcaldia.gov.co>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="B"
+
+--B
+Content-Type: text/plain; charset=utf-8
+
+Adjunto los archivos.
+--B
+Content-Type: message/rfc822
+
+From: luis@otra.gov.co
+To: ana@alcaldia.gov.co
+Subject: Falla original
+Date: Wed, 3 Mar 2027 09:00:00 -0500
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="I"
+
+--I
+Content-Type: text/plain
+
+Texto interno
+--I
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="interno.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyA+PgplbmRvYmoKdHJhaWxl
+cgo8PD4+CiUlRU9GCg==
+--I--
+--B--

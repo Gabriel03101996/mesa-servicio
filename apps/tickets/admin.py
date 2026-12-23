@@ -116,10 +116,11 @@ class AttachmentAdmin(ReadOnlyMixin, admin.ModelAdmin):
         "scan_status",
         "size",
         "detected_mime",
+        "is_inline",
         "uploaded_by",
         "created_at",
     )
-    list_filter = ("scan_status",)
+    list_filter = ("scan_status", "is_inline")
     search_fields = ("ticket__number", "sha256")
     list_select_related = ("ticket", "uploaded_by")
     date_hierarchy = "created_at"

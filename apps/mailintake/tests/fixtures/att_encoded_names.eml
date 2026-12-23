@@ -1,0 +1,29 @@
+From: Ana <ana@alcaldia.gov.co>
+To: soporte@mesa.local
+Subject: Correo con anexos
+Message-ID: <att_encoded_names@alcaldia.gov.co>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="B"
+
+--B
+Content-Type: text/plain; charset=utf-8
+
+Adjunto los archivos.
+--B
+Content-Type: application/pdf
+Content-Disposition: attachment;
+ filename*0*=UTF-8''Petici%C3%B3n%20;
+ filename*1*=se%C3%B1or%20Mu%C3%B1oz.pdf
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyA+PgplbmRvYmoKdHJhaWxl
+cgo8PD4+CiUlRU9GCg==
+--B
+Content-Type: application/pdf; name="=?UTF-8?B?UmVzb2x1Y2nDs24gYcOxbyAyMDI3LnBkZg==?="
+Content-Disposition: attachment;
+ filename="=?UTF-8?B?UmVzb2x1Y2nDs24gYcOxbyAyMDI3LnBkZg==?="
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyA+PgplbmRvYmoKdHJhaWxl
+cgo8PD4+CiUlRU9GCg==
+--B--

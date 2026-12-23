@@ -715,7 +715,11 @@ RESCAN_STATUSES: tuple[str, ...] = (AttachmentScanStatus.PENDING, AttachmentScan
 
 
 class Attachment(models.Model):
-    """A file of a thread message (TKT-05; spec 8.2).
+    """A file of a thread message or of the ticket's description (TKT-05, MAIL-02; spec 8.2).
+
+    ``message`` is empty in the files of the description: those of the email that opened the
+    ticket (MAIL-02), whose body is the description and not a message. Those files have no
+    ``uploaded_by`` either. ``is_inline`` marks the images embedded in the email's body.
 
     The content lives in the private ``attachments`` storage under ``storage_path``, never at a
     URL. It can be downloaded only when ``scan_status`` is clean; an infected file loses its
@@ -731,8 +735,11 @@ class Attachment(models.Model):
     message = models.ForeignKey(
         TicketMessage,
         verbose_name=_("mensaje"),
+        null=True,
+        blank=True,
         on_delete=models.PROTECT,
         related_name="attachments",
+        help_text=_("Vacío en los anexos de la descripción del ticket."),
     )
     original_name = models.CharField(_("nombre original"), max_length=255)
     stored_name = models.UUIDField(_("nombre almacenado"), editable=False)
@@ -749,9 +756,13 @@ class Attachment(models.Model):
     uploaded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         verbose_name=_("subido por"),
+        null=True,
+        blank=True,
         on_delete=models.PROTECT,
         related_name="+",
+        help_text=_("Vacío en los anexos que llegan por correo."),
     )
+    is_inline = models.BooleanField(_("imagen incrustada"), default=False)
     created_at = models.DateTimeField(_("fecha"), default=timezone.now)
 
     class Meta:
@@ -781,6 +792,11 @@ class Attachment(models.Model):
                 condition=(Q(scan_status__in=SCANNED_STATUSES) & Q(scanned_at__isnull=False))
                 | (~Q(scan_status__in=SCANNED_STATUSES) & Q(scanned_at__isnull=True)),
                 name="tickets_attachment_scanned_iff_final",
+            ),
+            # MAIL-02: only a file of the description may come without a user.
+            models.CheckConstraint(
+                condition=Q(message__isnull=True) | Q(uploaded_by__isnull=False),
+                name="tickets_attachment_message_has_uploader",
             ),
         ]
         indexes: ClassVar[list[models.Index]] = [

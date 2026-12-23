@@ -1,0 +1,21 @@
+From: Ana <ana@alcaldia.gov.co>
+To: soporte@mesa.local
+Subject: Correo con anexos
+Message-ID: <att_inline@alcaldia.gov.co>
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="B"
+
+--B
+Content-Type: text/html; charset=utf-8
+Content-ID: <cuerpo@alcaldia>
+
+<p>Firma</p><img src="cid:logo@alcaldia">
+--B
+Content-Type: image/png
+Content-ID: <logo@alcaldia>
+Content-Disposition: inline; filename="logo.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4z8DwHwAFAAIBoa0t
+bwAAAABJRU5ErkJggg==
+--B--
